@@ -95,6 +95,18 @@
     Object.entries(fields).forEach(([k,v])=>{if(k!=='website_url')add(k,Array.isArray(v)?v.join(', '):v)});
     document.body.appendChild(f);HTMLFormElement.prototype.submit.call(f);setTimeout(()=>f.remove(),4000);
   }
+  // Only the configured Facebook rental campaign gets this CRM source label.
+  // Keep arbitrary URL values out of lead records and leave other forms unchanged.
+  function websiteLeadSource(fm, requestLocation, pageTitle){
+    if(fm.dataset.lead==='property_management' && requestLocation.pathname==='/property-management.html'){
+      const query=new URLSearchParams(requestLocation.search);
+      const matching=(key, value)=>query.getAll(key).length===1&&query.get(key)===value;
+      if(matching('utm_source','facebook')&&matching('utm_medium','social')&&matching('utm_campaign','blackstone_property_management')){
+        return 'Website - Facebook (Blackstone Property Management)';
+      }
+    }
+    return 'Website - '+pageTitle;
+  }
   $$('form[data-lead]').forEach(fm=>{
     if(!fm.querySelector('[name="website_url"]')){const t=document.createElement('input');t.name='website_url';t.tabIndex=-1;t.autocomplete='off';t.setAttribute('aria-hidden','true');t.style.cssText='position:absolute;left:-9999px;width:1px;height:1px;opacity:0';fm.appendChild(t);}
     let busy=false;
@@ -108,7 +120,7 @@
         :{fields,name:fields.name||fields.full_name||'',email:fields.email||'',phone:fields.phone||fields.mobile||'',
           lead_type:fields.lead_type||fields.interest||fields.service||'',property_address:fields.property_address||fields.address||fields.property||'',
           city:fields.city||fields.desired_city||'',timeline:fields.timeline||fields.move_timeline||'',motivation:fields.motivation||fields.reason||'',
-          message:fields.message||fields.notes||fields.property_details||fields.repair_details||'',page:location.pathname,source:'Website - '+document.title,
+          message:fields.message||fields.notes||fields.property_details||fields.repair_details||'',page:location.pathname,source:websiteLeadSource(fm,location,document.title),
           consent_to_contact:fields.consent_to_contact==='true'};
       try{
         const r=await fetch(repair?'/api/master-repair':'/api/leads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
