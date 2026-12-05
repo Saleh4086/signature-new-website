@@ -858,7 +858,7 @@ async function mirrorWebsiteLead(payload, savedLead, env) {
   } catch {return {enabled:true,received:false};}
 }
 
-async function copyWebsiteLeadToAurum(payload, savedLead, env) {
+async function copyWebsiteLeadToAurum(payload, savedLead, env, page) {
   if (!env.AURUM_WEBSITE_LEAD_TOKEN || !env.AURUM_WEBSITE_LEAD_URL) return;
   if (payload.lead_type === "tenant_repair") return; // Preserve the dedicated Property OS repair workflow.
   const controller = new AbortController();
@@ -867,8 +867,13 @@ async function copyWebsiteLeadToAurum(payload, savedLead, env) {
     const endpoint = new URL(env.AURUM_WEBSITE_LEAD_URL);
     if (endpoint.protocol !== "https:" || endpoint.hostname !== "aurumphase2test.gharibyar61.workers.dev" ||
         endpoint.pathname !== "/api/website-leads/intake") throw Error("Invalid AURUM intake URL");
-    const leadType = /seller|sell|valuation/i.test(payload.lead_type || "") ? "seller" :
+    const rentalType = /^property[_ -]management$/i.test(payload.lead_type || "");
+    const leadType = rentalType ? "property-management" :
+      /seller|sell|valuation/i.test(payload.lead_type || "") ? "seller" :
       /buyer|buy|purchase|home_search/i.test(payload.lead_type || "") ? "buyer" : "general";
+    const attribution = rentalType && page === "/property-management.html" &&
+      payload.source === "Website - Facebook (Blackstone Property Management)"
+      ? {utmSource:"facebook",utmMedium:"social",utmCampaign:"blackstone_property_management"} : {};
     const id = savedLead?.id && /^[a-zA-Z0-9_-]{8,100}$/.test(String(savedLead.id))
       ? String(savedLead.id) : crypto.randomUUID();
     const response = await fetch(endpoint.href, {
@@ -877,7 +882,7 @@ async function copyWebsiteLeadToAurum(payload, savedLead, env) {
       body: JSON.stringify({ source: "main", submissionId: id, name: payload.name,
         email: payload.email || "", phone: payload.phone || "", leadType,
         propertyAddress: payload.property_address || "", request: payload.lead_type || "general",
-        message: String(payload.notes || "").slice(0,500) }),
+        message: String(payload.notes || "").slice(0,500), ...attribution }),
       signal: controller.signal
     });
     if (!response.ok) console.error("AURUM main website lead copy failed", response.status);
@@ -913,7 +918,7 @@ async function handleLeadCapture(request, env) {
     const savedLead = await insertSupabaseLead(payload, env);
     const brokerageMirror = await mirrorWebsiteLead(payload, savedLead, env);
     // Optional AURUM copy after CRM save; failure never blocks existing CRM or email flow.
-    await copyWebsiteLeadToAurum(payload, savedLead, env);
+    await copyWebsiteLeadToAurum(payload, savedLead, env, input?.page);
 
     // Add-on only: tenant repair requests are copied to Property OS AFTER CRM save succeeds.
     // Property OS delivery is intentionally non-blocking for the website/CRM chain.
