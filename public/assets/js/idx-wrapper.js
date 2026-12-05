@@ -479,8 +479,10 @@
   const links=document.querySelectorAll('a[href*="/idx/details/"]');
   for(const link of links){
    const href=link.href||'';
-   if(!href.includes('/'+id)) continue;
-   if(idx&&!href.includes('/'+idx+'/')) continue;
+   let parts;
+   try{parts=new URL(href,location.href).pathname.split('/').filter(Boolean);}catch{continue;}
+   if(parts[0]!=='idx'||parts[1]!=='details'||parts[2]!=='listing'||parts[4]!==id) continue;
+   if(idx&&parts[3]!==idx) continue;
    const card=link.closest('.listing-card__parent, .listing-card__wrap, article');
    if(!card) continue;
    const img=card.querySelector('img.listing-card__image');
@@ -562,8 +564,32 @@
    return [text];
   }catch(e){return [];}
  }
+ function streetIsHidden(row){
+  return /^(?:n|no|false|0|hidden|withheld)$/i.test(String(row.displayAddress??'').trim());
+ }
+ function directionsFor(row,lines,detailUrl){
+  if(streetIsHidden(row)) return '';
+  const street=String(lines[0]||'').replace(/\s+/g,' ').trim();
+  // Offer driving directions only for a street actually displayed to the visitor.
+  if(!/^\d{1,7}[A-Za-z]?\s+[A-Za-z0-9]/.test(street)||
+     /\b(?:address (?:not|upon)|undisclosed|unavailable|withheld|approximate location)\b/i.test(street)) return '';
+  let destination=lines.join(', ').replace(/\s+/g,' ').trim();
+  if(lines.length===1&&row.cityName&&/^(?:CA|California)$/i.test(String(row.stateAbrv||row.state||'').trim())&&/^\d{5}(?:-\d{4})?$/.test(String(row.zipcode||''))&&!/\b(?:CA|California)\s+\d{5}(?:-\d{4})?$/i.test(destination)){
+   destination+=[', ',row.cityName,', CA ',row.zipcode].join('');
+  }
+  if(!/\b(?:CA|California)\s+\d{5}(?:-\d{4})?\s*$/i.test(destination)){
+   // Partial public cards can get city/ZIP from their own matching public detail slug.
+   // Never use the slug to supply an undisplayed street or replace a different address.
+   const slug=addressFromUrl(detailUrl)[0]||'';
+   const normal=value=>value.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+   if(/\bCA\s+\d{5}$/i.test(slug)&&normal(slug).startsWith(normal(street)+' '))destination=slug;
+   else if(!row.cityName||!/\b(?:CA|California)(?:\s|$)/i.test(destination))return '';
+  }
+  if(destination.length>245)return '';
+  return 'https://www.google.com/maps/dir/?'+new URLSearchParams({api:'1',destination,travelmode:'driving',dir_action:'navigate'});
+ }
  function addressLines(row){
-  const hideStreet=String(row.displayAddress||'y').toLowerCase()==='n';
+  const hideStreet=streetIsHidden(row);
   const region=[row.cityName,[row.stateAbrv||row.state,row.zipcode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
   if(hideStreet) return region?[region]:[];
   const street=String(row.address||[row.streetNumber,row.streetName].filter(Boolean).join(' ')).trim();
@@ -595,7 +621,8 @@
    status:String(row.propStatus||'').replace(/\s+/g,' ').trim().slice(0,24),
    id:String(props.listingID||'')
   };
-  if(!data.lines.length&&data.url) data.lines=addressFromUrl(data.url);
+  data.directions=directionsFor(row,lines,data.url);
+  if(!data.lines.length&&data.url&&!streetIsHidden(row)) data.lines=addressFromUrl(data.url);
   if(!data.price&&!data.lines.length&&!data.photo&&!data.url) return null;
   return data;
  }
@@ -654,11 +681,24 @@
    });
    body.appendChild(address);
   }
-  if(data.url){
-   const cta=el('a','bsp-pin-card__cta');
-   cta.href=data.url;
-   cta.textContent='View listing';
-   body.appendChild(cta);
+  if(data.url||data.directions){
+   const actions=el('div','bsp-pin-card__actions');
+   if(data.url){
+    const cta=el('a','bsp-pin-card__cta');
+    cta.href=data.url;
+    cta.textContent='View listing';
+    actions.appendChild(cta);
+   }
+   if(data.directions){
+    const directions=el('a','bsp-pin-card__cta bsp-pin-card__directions');
+    directions.href=data.directions;
+    directions.target='_blank';
+    directions.rel='noopener noreferrer';
+    directions.textContent='Directions';
+    directions.setAttribute('aria-label','Get driving directions in Google Maps');
+    actions.appendChild(directions);
+   }
+   body.appendChild(actions);
   }
   card.appendChild(body);
   return card;

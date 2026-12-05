@@ -1286,3 +1286,9 @@ html body.bsp-idx .select2-container.select2-container--open .select2-dropdown{m
 html body.bsp-idx .select2-container.select2-container--open .select2-dropdown :is(.select2-results__option,.IDX-custom-form-element__label,.IDX-custom-form-element__group){white-space:nowrap!important}
 html body.bsp-idx .select2-container.select2-container--open .select2-dropdown .select2-results__option{padding:6px 12px!important}
 html body.bsp-idx .select2-container.select2-container--open .select2-dropdown .select2-results__options{max-height:300px!important;overflow-y:auto!important}
+
+/* Preserve the existing pin height by putting listing and driving actions side by side. */
+body.bsp-idx .bsp-pin-card__actions{display:flex;gap:6px;margin-top:6px}
+body.bsp-idx .bsp-pin-card__actions .bsp-pin-card__cta{flex:1;min-width:0;min-height:44px;margin:0;padding:6px;text-align:center}
+body.bsp-idx .bsp-pin-card__actions .bsp-pin-card__directions{background:#182646;color:#f4e2b0!important;-webkit-text-fill-color:#f4e2b0!important}
+body.bsp-idx .bsp-pin-card__actions .bsp-pin-card__directions:hover{background:#283959}
