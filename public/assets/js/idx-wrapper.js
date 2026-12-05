@@ -1,3 +1,64 @@
+/* IDX ticker: use dated national indices from Blackstone's public site, never sample rates. */
+(()=>{'use strict';
+ const endpoint='https://blackstonesignatureproperty.com/api/rates';
+ const ratePage='https://blackstonesignatureproperty.com/rates.html';
+ const source='Mortgage News Daily Rate Index';
+ function datedRate(date,value,now=Date.now()){
+  if(typeof value!=='number'||!Number.isFinite(value)||value<1||value>20)return null;
+  const match=String(date||'').match(/^(?:(\d{4})-(\d{2})-(\d{2})|(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4}))$/);
+  if(!match)return null;
+  const y=match[1]?+match[1]:(match[6].length===2?2000:0)+ +match[6];
+  const m=+(match[2]||match[4]), d=+(match[3]||match[5]);
+  const stamp=new Date(Date.UTC(y,m-1,d)), iso=stamp.toISOString().slice(0,10);
+  if(stamp.getUTCMonth()!==m-1||stamp.getUTCDate()!==d||stamp.getUTCFullYear()!==y||
+     iso>new Date(now).toISOString().slice(0,10)||now-stamp.getTime()>5*864e5)return null;
+  return {value,iso,label:stamp.toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'})};
+ }
+ function idxRates(feed,now){
+  if(!feed||feed.fallback||feed.source!==source)return [];
+  return [
+   {title:'30-yr fixed',id:'MND30',rate:datedRate(feed.updated,feed.rate30,now)},
+   {title:'30-yr FHA',id:'MNDFHA30',rate:datedRate(feed.fhaUpdated,feed.fha30,now)}
+  ].filter(row=>row.rate);
+ }
+ const ticker=document.querySelector('.bsp-chrome .tick[aria-label="Mortgage rate ticker"]')||document.querySelector('.tick[aria-label="Mortgage rate ticker"]');
+ if(!ticker)return;
+ const label=ticker.querySelector('.tick-lbl span'), track=ticker.querySelector('.tick-track');
+ if(!label||!track)return;
+ // Replace embedded October snapshots immediately; no unverified rate remains onscreen.
+ label.textContent='Mortgage rates';
+ const message=document.createElement('a');
+ message.className='ti';message.href=ratePage;message.textContent='Checking the latest published rates…';
+ const initial=document.createElement('div');initial.className='tick-set';initial.append(message);track.replaceChildren(initial);
+ let content='Current rates unavailable · Sources & history';
+ if(typeof fetch!=='function'){message.textContent=content;return;}
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),6500);
+ fetch(endpoint,{credentials:'omit',signal:abort.signal}).then(response=>{
+  if(!response.ok)throw Error('rate source unavailable');
+  return response.json();
+ }).then(feed=>{
+  const items=idxRates(feed);
+  if(!items.length){message.textContent=content;return;}
+  label.textContent='Daily rates';
+  const rates=items.map(({title,id,rate})=>{
+   const link=document.createElement('a');link.className='ti';link.href=ratePage+'#r-'+id;
+   const name=document.createElement('span');name.className='tn';name.textContent=title;
+   const value=document.createElement('b');value.textContent=rate.value.toFixed(2)+'%';
+   const asof=document.createElement('time');asof.className='ts';asof.dateTime=rate.iso;asof.textContent=rate.label;
+   asof.style.display='inline';
+   link.setAttribute('aria-label',title+' '+value.textContent+' as of '+rate.iso+' · '+source+' · national index, not a loan quote');
+   link.append(name,value,asof);return link;
+  });
+  const makeSet=copy=>{
+   const div=document.createElement('div');div.className='tick-set';
+   if(copy)div.setAttribute('aria-hidden','true');
+   for(const rate of rates){const a=copy?rate.cloneNode(true):rate;if(copy)a.tabIndex=-1;div.append(a);}
+   return div;
+  };
+  track.replaceChildren(makeSet(false),makeSet(true));
+ }).catch(()=>{message.textContent=content;}).finally(()=>clearTimeout(timer));
+})();
+
 /* Header interactions only; leave IDX search and forms under IDX control. */
 (()=>{'use strict';
  document.body.classList.toggle('bsp-native-map',location.pathname.includes('/idx/map/'));

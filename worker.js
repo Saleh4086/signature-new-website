@@ -358,7 +358,7 @@ async function fetchRates() {
 async function handleRates() {
   try {
     const data = await fetchRates();
-    return json(data, 200, { "Cache-Control": "public, max-age=1800" });
+    return json(data, 200, { "Cache-Control": "public, max-age=1800", "Access-Control-Allow-Origin": "https://blackstonesignatureproperty.idxbroker.com" });
   } catch (error) {
     console.error("Rate fetch error:", error);
     return json({
@@ -372,7 +372,7 @@ async function handleRates() {
       sourceUrl: "https://www.mortgagenewsdaily.com/mortgage-rates",
       frequency: "Weekdays",
       fallback: true
-    }, 200, { "Cache-Control": "public, max-age=600" });
+    }, 200, { "Cache-Control": "public, max-age=600", "Access-Control-Allow-Origin": "https://blackstonesignatureproperty.idxbroker.com" });
   }
 }
 
