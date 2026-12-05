@@ -20,7 +20,8 @@
   const allStale=!D||Object.values(S).every(isStale);
   const tick=$('.tick');
   if(tick){
-    if(allStale){tick.classList.add('stale');const l=$('.tick-lbl span',tick);if(l){l.textContent='Last available rates';l.removeAttribute('data-fa')}}
+    tick.classList.add('stale');const label=$('.tick-lbl span',tick);if(label){label.textContent='Mortgage rates';label.removeAttribute('data-fa')}
+    $$('.tick-set',tick).forEach((set,i)=>{set.innerHTML='<a'+(i?' tabindex="-1"':'')+' class="ti" href="rates.html">Rates, sources &amp; history</a>'});
     // pause control (WCAG 2.2.2)
     if(!RM){const b=document.createElement('button');b.type='button';b.className='tick-ctl';b.setAttribute('aria-label','Pause rate ticker');b.textContent='❚❚';
       b.addEventListener('click',()=>{const p=tick.classList.toggle('paused');b.textContent=p?'▶':'❚❚';b.setAttribute('aria-label',p?'Play rate ticker':'Pause rate ticker')});
@@ -51,24 +52,24 @@
      Fetched on load. Only fields the feed really has are used (30-yr fixed + 30-yr FHA, each with its own date).
      Everything else, the chart history and any failure/fallback/stale case keep the build-time values. */
   const SRC='Mortgage News Daily', SRCURL='https://www.mortgagenewsdaily.com/mortgage-rates';
-  const mdy=s=>{const m=/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(String(s||'').trim());if(!m)return null;const y=m[3].length===2?2000+(+m[3]):+m[3];return y+'-'+('0'+m[1]).slice(-2)+'-'+('0'+m[2]).slice(-2)};
+  const mdy=s=>{const input=String(s||'').trim();if(/^\d{4}-\d{2}-\d{2}$/.test(input))return input;const m=/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(input);if(!m)return null;const y=m[3].length===2?2000+(+m[3]):+m[3];return y+'-'+m[1].padStart(2,'0')+'-'+m[2].padStart(2,'0')};
   const okRate=v=>typeof v==='number'&&isFinite(v)&&v>=1&&v<=20;
-  const okDate=d=>!!d&&!isStale({date:d,freq:'daily'})&&parse(d)-today<2*DAY;
+  const okDate=(d,now=today)=>{if(!d)return false;const stamp=parse(d), day=new Date(stamp);return Number.isFinite(stamp)&&day.toISOString().slice(0,10)===d&&d<=new Date(now).toISOString().slice(0,10)&&now-stamp<=5*DAY};
   const sdate=d=>{const [,m,dd]=d.split('-');return MON[+m-1]+' '+(+dd)};
   const dnH=c=>{if(typeof c!=='number'||!isFinite(c))return '';if(Math.abs(c)<0.005)return '<span class="dn flat">unch</span>';const u=c>0;return '<span class="dn '+(u?'up':'down')+'"><span aria-hidden="true">'+(u?'▲':'▼')+'</span><span class="sr">'+(u?'up':'down')+'</span> '+Math.abs(c).toFixed(2)+'</span>'};
   const liveHint=()=>'Prefilled with the '+SRC+' 30-yr fixed daily index, <b>'+LIVE.rate30.toFixed(2)+'%</b> ('+fdate(LIVE.d30)+'). <a href="rates.html">Rates &amp; sources</a>.';
   function applyLive(j){
-    if(!j||typeof j!=='object'||j.fallback===true||/not\s*live/i.test(String(j.updated))||!okRate(j.rate30))return;
+    if(!j||typeof j!=='object'||j.fallback||j.source!=='Mortgage News Daily Rate Index'||!okRate(j.rate30))return;
     const d30=mdy(j.updated);if(!okDate(d30))return;
-    const dF=mdy(j.fhaUpdated||j.updated),fha=okRate(j.fha30)&&okDate(dF)?j.fha30:null;
+    const dF=mdy(j.fhaUpdated),fha=okRate(j.fha30)&&okDate(dF)?j.fha30:null;
     const url=/^https:\/\/www\.mortgagenewsdaily\.com\//.test(String(j.sourceUrl||''))?j.sourceUrl:SRCURL;
     LIVE={rate30:j.rate30,ch30:j.change30,d30,fha,chF:j.changeFha30,dF};
     document.documentElement.dataset.liveRates=d30;
-    // ticker: daily items first, build-time items follow with their own sources/dates
-    $$('.tick-set').forEach((set,i)=>{const ti=i?' tabindex="-1"':'';
-      set.insertAdjacentHTML('afterbegin','<a'+ti+' class="ti live" href="rates.html#r-MND30" data-sid="MND30" data-date="'+d30+'"><span class="tn">30-yr fixed · daily</span><b>'+LIVE.rate30.toFixed(2)+'%</b>'+dnH(LIVE.ch30)+'<span class="ts">'+SRC+' · '+sdate(d30)+'</span></a>'+
-        (fha!=null?'<a'+ti+' class="ti live" href="rates.html#r-MNDFHA30" data-sid="MNDFHA30" data-date="'+dF+'"><span class="tn">30-yr FHA · daily</span><b>'+fha.toFixed(2)+'%</b>'+dnH(LIVE.chF)+'<span class="ts">'+SRC+' · '+sdate(dF)+'</span></a>':''))});
-    if(tick&&tick.classList.contains('stale')){tick.classList.remove('stale');const l=$('.tick-lbl span',tick);if(l){l.textContent='Live rates';l.setAttribute('data-fa','نرخ وام')}}
+    // Current figures only; historical observations remain on the rates page.
+    if(tick)$$('.tick-set',tick).forEach((set,i)=>{const ti=i?' tabindex="-1"':'';
+      set.innerHTML='<a'+ti+' class="ti live" href="rates.html#r-MND30" data-sid="MND30" data-date="'+d30+'"><span class="tn">30-yr fixed · daily</span><b>'+LIVE.rate30.toFixed(2)+'%</b>'+dnH(LIVE.ch30)+'<time style="display:inline" class="ts" datetime="'+d30+'">'+sdate(d30)+'</time></a>'+
+        (fha!=null?'<a'+ti+' class="ti live" href="rates.html#r-MNDFHA30" data-sid="MNDFHA30" data-date="'+dF+'"><span class="tn">30-yr FHA · daily</span><b>'+fha.toFixed(2)+'%</b>'+dnH(LIVE.chF)+'<time style="display:inline" class="ts" datetime="'+dF+'">'+sdate(dF)+'</time></a>':'')});
+    if(tick&&tick.classList.contains('stale')){tick.classList.remove('stale');const l=$('.tick-lbl span',tick);if(l){l.textContent='Daily rates';l.setAttribute('data-fa','نرخ وام')}}
     // home badge
     $$('.rate-pill[data-sid="MORTGAGE30US"]').forEach(p=>{p.classList.remove('stale');p.dataset.sid='MND30';p.dataset.date=d30;p.dataset.freq='daily';p.href='rates.html#r-MND30';
       const lab=$('span',p);if(lab)lab.textContent='30-yr fixed · daily';const b=$('b',p);if(b)b.textContent=LIVE.rate30.toFixed(2)+'%';
