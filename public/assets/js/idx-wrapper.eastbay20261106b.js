@@ -742,7 +742,7 @@
   if(visitStatus){const p=textNode('p',visitStatus);p.setAttribute('role','status');visitContent.append(p);}
   const stops=visits.filter(x=>x.stop);
   if(visitView==='single'){
-   const home=visits.find(x=>x.url===selectedVisit);
+   const home=typeof selectedVisit==='string'?visits.find(x=>x.url===selectedVisit):selectedVisit;
    if(home){visitContent.append(textNode('p',home.address));drawRoute([home.address]);}
   }else{
    const rows=visitView==='tour'?stops:visits;
@@ -822,6 +822,34 @@
   });
   origin.addEventListener('input',()=>clearPreview());
   box.append(form);visitContent.append(box);
+ }
+ function mountDetailVisits(){
+  const head=document.getElementById('IDX-detailsHeaderActions');
+  const street=document.getElementById('IDX-detailsAddressStreet')?.textContent?.replace(/\s+/g,' ').trim();
+  const region=document.getElementById('IDX-detailsAddressRegion')?.textContent||'';
+  if(!head||!street||!region||head.querySelector('.bsp-visit-detail'))return;
+  const url=visitLink(location.href);
+  if(!url)return;
+  const directions=directionsFor({},[street],url);
+  if(!directions)return;
+  const address=visitAddress(new URL(directions).searchParams.get('destination'));
+  if(!address)return;
+  // Also require the same ZIP to be visible in the listing's own header.
+  const zip=address.match(/\b(\d{5})(?:-\d{4})?$/)?.[1];
+  if(!zip||!new RegExp('\\b'+zip+'\\b').test(region))return;
+  const home={url,address}, actions=el('div','bsp-visit-actions bsp-visit-detail');
+  const status=textNode('p','','bsp-visit-detail-status');status.setAttribute('role','status');
+  const map=tourButton('Map this home',()=>openVisits('single',map,home));
+  const tour=tourButton('',()=>{
+   const result=addVisit(visits,home,true);
+   if(result.list)persistVisits(result.list);
+   if(result.ok){tour.textContent='View tour';openVisits('tour',tour);}
+   else status.textContent=result.message;
+  });
+  tour.textContent=visits.some(item=>item.url===url&&item.stop)?'View tour':'Add to tour';
+  const saved=tourButton('Saved Homes / Tour',()=>openVisits('saved',saved));
+  actions.append(tourAnchor('Directions',directions),map,tour,saved,status);
+  head.append(actions);
  }
  function visitPinActions(data,body){
   if(!data.directions)return;
@@ -1088,7 +1116,10 @@
   new MutationObserver(queue).observe(node,{childList:true,subtree:true});
  }
  function refresh(){
-  if(!isMapPage()) return;
+  if(!isMapPage()){
+   if(/\/idx\/details\/listing\//.test(location.pathname))mountDetailVisits();
+   return;
+  }
   document.body.classList.add('bsp-native-map');
   hookLeaflet();
   mountVisits();
