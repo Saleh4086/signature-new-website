@@ -596,6 +596,14 @@
   if(street&&row.cityName&&street.toLowerCase().includes(String(row.cityName).toLowerCase())) return [street];
   return [street,region].filter(Boolean);
  }
+ function detailVisitAddress(street,regionParts){
+  // The public detail header supplies city, state and ZIP even on short listing URLs.
+  const parts=regionParts.slice(0,3).map(part=>String(part||'').replace(/\s+/g,' ').trim());
+  const [city,state,zip]=parts;
+  if(!city||!/^[\p{L}][\p{L}\p{M} .’'-]{0,79}$/u.test(city)||
+     !/^(?:CA|California)$/i.test(state||'')||!/^\d{5}(?:-\d{4})?$/.test(zip||''))return '';
+  return directionsFor({},[street,city+', CA '+zip],'');
+ }
  function listingFrom(props){
   const stored=findInStore(props.idxID,props.listingID)||findInDom(props.idxID,props.listingID);
   const row=stored||{
@@ -826,17 +834,24 @@
  function mountDetailVisits(){
   const head=document.getElementById('IDX-detailsHeaderActions');
   const street=document.getElementById('IDX-detailsAddressStreet')?.textContent?.replace(/\s+/g,' ').trim();
-  const region=document.getElementById('IDX-detailsAddressRegion')?.textContent||'';
+  const region=document.getElementById('IDX-detailsAddressRegion');
   if(!head||!street||!region||head.querySelector('.bsp-visit-detail'))return;
-  const url=visitLink(location.href);
-  if(!url)return;
-  const directions=directionsFor({},[street],url);
+  const current=visitLink(location.href);
+  if(!current)return;
+  const listingPath=new URL(current).pathname.split('/').slice(0,6).join('/');
+  const canonical=visitLink(document.querySelector('link[rel="canonical"]')?.href);
+  const url=canonical&&new URL(canonical).pathname.startsWith(listingPath+'/')?canonical:current;
+  const regionParts=Array.from(region.children).slice(0,3).map(part=>part.textContent);
+  let directions=detailVisitAddress(street,regionParts);
+  if(!directions&&regionParts.length<3){
+   // Preserve the legacy template path only when its public region confirms the ZIP.
+   const fallback=directionsFor({},[street],url);
+   const zip=fallback&&new URL(fallback).searchParams.get('destination')?.match(/\b(\d{5})(?:-\d{4})?$/)?.[1];
+   if(zip&&new RegExp('\\b'+zip+'\\b').test(region.textContent||''))directions=fallback;
+  }
   if(!directions)return;
   const address=visitAddress(new URL(directions).searchParams.get('destination'));
   if(!address)return;
-  // Also require the same ZIP to be visible in the listing's own header.
-  const zip=address.match(/\b(\d{5})(?:-\d{4})?$/)?.[1];
-  if(!zip||!new RegExp('\\b'+zip+'\\b').test(region))return;
   const home={url,address}, actions=el('div','bsp-visit-actions bsp-visit-detail');
   const status=textNode('p','','bsp-visit-detail-status');status.setAttribute('role','status');
   const map=tourButton('Map this home',()=>openVisits('single',map,home));

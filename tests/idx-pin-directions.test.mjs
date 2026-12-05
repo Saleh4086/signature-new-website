@@ -10,7 +10,7 @@ test("the hosted and canonical map wrapper versions match",()=>{
 });
 const contextual={URL,URLSearchParams,location:{href:"https://blackstonesignatureproperty.idxbroker.com/idx/map/mapsearch"}};
 const extract=source.slice(source.indexOf(" function addressFromUrl("),source.indexOf(" function listingFrom(props)"));
-const pin=vm.runInNewContext(extract+"\n({addressLines,directionsFor})",contextual);
+const pin=vm.runInNewContext(extract+"\n({addressLines,directionsFor,detailVisitAddress})",contextual);
 const publicHome={address:"2890 Concord Blvd",cityName:"Concord",stateAbrv:"CA",zipcode:"94519",displayAddress:"y"};
 test("a public map pin opens the precise address in Google Maps",()=>{
   const url=new URL(pin.directionsFor(publicHome,pin.addressLines(publicHome),""));
@@ -56,4 +56,30 @@ test("session storage ignores invalid listings and duplicates",()=>{
   assert.equal(stored.length,1);
   assert.equal(stored[0].url,f.url);
   assert.equal(stored[0].stop,true);
+});
+
+test("public IDX detail header supplies Directions even without an address slug",()=>{
+  const visible=["Discovery Bay","CA","94505","3 BD, 2 BTH","$899,000"];
+  const url=new URL(pin.detailVisitAddress("1814 Dune Point Way",visible));
+  assert.equal(url.searchParams.get("destination"),"1814 Dune Point Way, Discovery Bay, CA 94505");
+  assert.equal(pin.detailVisitAddress("Address withheld",visible),"");
+  assert.equal(pin.detailVisitAddress("1814 Dune Point Way",["Discovery Bay","CA"]),"");
+  assert.equal(pin.detailVisitAddress("1814 Dune Point Way",["Discovery Bay","NV","94505"]),"");
+});
+
+test("the short Dune Point listing mounts all four navigation controls",()=>{
+  const listing="https://blackstonesignatureproperty.idxbroker.com/idx/details/listing/d071/41152107";
+  const header={children:[],querySelector:()=>null,append(...nodes){this.children.push(...nodes);}};
+  const elements={
+    "IDX-detailsHeaderActions":header,
+    "IDX-detailsAddressStreet":{textContent:"1814 Dune Point Way"},
+    "IDX-detailsAddressRegion":{children:["Discovery Bay","CA","94505","3 BD, 2 BTH"].map(textContent=>({textContent}))}
+  };
+  const el=()=>({children:[],append(...nodes){this.children.push(...nodes);},setAttribute(){}});
+  const fixture={URL,URLSearchParams,location:{href:listing},visits:[],el,document:{getElementById:id=>elements[id],querySelector:()=>({href:listing+"/1814-Dune-Point-Way-Discovery-Bay-CA-94505"})},
+    textNode:el,tourAnchor:(textContent,href)=>({textContent,href}),tourButton:textContent=>({textContent})};
+  const mount=source.slice(source.indexOf(" function mountDetailVisits()"),source.indexOf(" function visitPinActions("));
+  vm.runInNewContext(extract+visitsSource+mount+"\nmountDetailVisits()",fixture);
+  assert.deepEqual(header.children[0].children.slice(0,4).map(x=>x.textContent),["Directions","Map this home","Add to tour","Saved Homes / Tour"]);
+  assert.equal(new URL(header.children[0].children[0].href).searchParams.get("destination"),"1814 Dune Point Way, Discovery Bay, CA 94505");
 });
