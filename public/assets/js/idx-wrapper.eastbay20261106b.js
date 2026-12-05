@@ -632,6 +632,249 @@
   if(className) node.className=className;
   return node;
  }
+ const TOUR_LIMIT=5, SAVED_LIMIT=8;
+ const TOUR_KEY='bsp-main-map-tour-v1';
+ const PREVIEW_ORIGIN='https://facebook.blackstonesignatureproperties.com';
+ const PREVIEW_URL=PREVIEW_ORIGIN+'/maps/blackstone-route-preview';
+ function visitAddress(value){
+  if(typeof value!=='string'||!/^\d{1,7}[A-Za-z]?\s+[A-Za-z0-9]/.test(value)||/[\u0000-\u001f\u007f|]/.test(value)||value.length>245)return '';
+  return /\b(?:CA|California)(?:\s|$)/i.test(value)?value:'';
+ }
+ function visitLink(value){
+  try{
+   const u=new URL(value);
+   return u.protocol==='https:'&&u.hostname==='blackstonesignatureproperty.idxbroker.com'&&
+    /^\/idx\/details\/listing\/[\w-]+\/[\w-]+(?:\/|$)/.test(u.pathname)?u.origin+u.pathname:'';
+  }catch{return '';}
+ }
+ function restoreVisits(raw){
+  try{
+   const list=JSON.parse(raw||'[]'), result=[];
+   if(!Array.isArray(list))return result;
+   for(const row of list.slice(0,32)){
+    const url=visitLink(row?.url), address=visitAddress(row?.address);
+    if(!url||!address||result.some(item=>item.url===url))continue;
+    const stop=row.stop===true&&result.filter(item=>item.stop).length<TOUR_LIMIT;
+    result.push({url,address,stop});
+    if(result.length===SAVED_LIMIT)break;
+   }
+   return result;
+  }catch{return [];}
+ }
+ function addVisit(list,home,stop){
+  const url=visitLink(home.url), address=visitAddress(home.address);
+  if(!url||!address)return {message:'This listing has no public driving address.'};
+  const saved=list.find(item=>item.url===url);
+  if(saved&&(!stop||saved.stop))return {ok:true,message:stop?'Already on your tour.':'Already in Saved Homes.'};
+  if(stop&&list.filter(item=>item.stop).length>=TOUR_LIMIT)return {message:'Tour full. Remove a stop to add another.'};
+  if(!saved&&list.length>=SAVED_LIMIT)return {message:'Saved Homes is full. Remove a home to add another.'};
+  return {ok:true,list:[...list.filter(item=>item.url!==url),{url,address,stop}],message:stop?'Added to your tour.':'Saved. Tap Map this home for the route.'};
+ }
+ function tourGoogle(addresses){
+  if(!addresses.length)return '';
+  const params=new URLSearchParams({api:'1',destination:addresses.at(-1),travelmode:'driving',dir_action:'navigate'});
+  if(addresses.length>1)params.set('origin',addresses[0]);
+  if(addresses.length>2)params.set('waypoints',addresses.slice(1,-1).join('|'));
+  return 'https://www.google.com/maps/dir/?'+params;
+ }
+ let visits=[];
+ try{visits=restoreVisits(sessionStorage.getItem(TOUR_KEY));}catch{}
+ let visitPanel,visitContent,visitTrigger,visitView='saved',selectedVisit='',visitReturn,visitStatus='';
+ let clearPreview=()=>{};
+ function persistVisits(list){
+  visits=list;
+  try{sessionStorage.setItem(TOUR_KEY,JSON.stringify(list));}catch{}
+  if(visitTrigger)visitTrigger.textContent='Saved Homes ('+list.length+') · Tour ('+list.filter(x=>x.stop).length+')';
+ }
+ function tourButton(label,onClick){
+  const b=el('button','bsp-visit-button');
+  b.type='button';b.textContent=label;b.addEventListener('click',onClick);
+  return b;
+ }
+ function tourAnchor(label,href){
+  const a=el('a','bsp-visit-button');a.textContent=label;a.href=href;
+  a.target='_blank';a.rel='noopener noreferrer';return a;
+ }
+ function textNode(tag,label,cls){
+  const node=el(tag,cls);node.textContent=label;return node;
+ }
+ function mountVisits(){
+  if(visitTrigger?.isConnected||!document.querySelector('#IDX-searchPageWrapper'))return;
+  const map=document.querySelector('#IDX-searchPageWrapper');
+  const bar=el('div','bsp-visit-bar');
+  visitTrigger=tourButton('',()=>openVisits('saved',visitTrigger));
+  bar.append(visitTrigger,textNode('span','Tap a price pin to save a home or add it to a driving tour.'));
+  map.before(bar);
+  persistVisits(visits);
+ }
+ function openVisits(view,trigger,id){
+  if(!visitPanel){
+   visitPanel=el('dialog','bsp-visit-modal');
+   visitPanel.setAttribute('aria-label','Saved homes and property tour');
+   visitContent=el('div','bsp-visit-content');
+   const head=el('header','bsp-visit-head');
+   head.append(textNode('strong','Plan your property visits'),tourButton('Close',()=>visitPanel.close()));
+   visitPanel.append(head,visitContent);document.body.append(visitPanel);
+   visitPanel.addEventListener('close',()=>{
+    clearPreview();visitContent.replaceChildren();
+    if(visitReturn?.isConnected)visitReturn.focus({preventScroll:true});
+    else visitTrigger?.focus({preventScroll:true});
+   });
+  }
+  visitReturn=trigger;visitView=view;selectedVisit=id||'';visitStatus='';
+  renderVisits();
+  if(!visitPanel.open)visitPanel.showModal();
+ }
+ function setVisitList(list,message,focus){
+  persistVisits(list);visitStatus=message;renderVisits(focus);
+ }
+ function renderVisits(focus){
+  clearPreview();
+  visitContent.replaceChildren();
+  const nav=el('div','bsp-visit-actions');
+  for(const [key,label] of [['saved','Saved Homes'],['tour','Tour']]){
+   const btn=tourButton(label,()=>{visitView=key;visitStatus='';renderVisits(true);});
+   btn.setAttribute('aria-pressed',String(visitView===key));nav.append(btn);
+  }
+  visitContent.append(nav);
+  const title=textNode('h2',visitView==='saved'?'Saved Homes':visitView==='tour'?'Your driving tour':'Map this home');
+  title.tabIndex=-1; visitContent.append(title);
+  if(visitStatus){const p=textNode('p',visitStatus);p.setAttribute('role','status');visitContent.append(p);}
+  const stops=visits.filter(x=>x.stop);
+  if(visitView==='single'){
+   const home=typeof selectedVisit==='string'?visits.find(x=>x.url===selectedVisit):selectedVisit;
+   if(home){visitContent.append(textNode('p',home.address));drawRoute([home.address]);}
+  }else{
+   const rows=visitView==='tour'?stops:visits;
+   visitContent.append(textNode('p',visitView==='saved'?'Your saved homes stay in this browser tab.':'Stops are visited in the order shown. Adding a stop does not book a showing.'));
+   if(!rows.length)visitContent.append(textNode('p',visitView==='saved'?'No homes saved yet. Tap a price pin and choose Save home.':'No stops yet. Tap a price pin and choose Add to tour.'));
+   else{
+    const list=el(visitView==='tour'?'ol':'ul','bsp-visit-list');
+    rows.forEach((row,i)=>{
+     const item=el('li'), actions=el('div','bsp-visit-actions');
+     item.append(textNode('strong',row.address));
+     if(visitView==='saved'){
+      actions.append(tourAnchor('View listing',row.url),
+       tourButton('Map this home',()=>{visitView='single';selectedVisit=row.url;renderVisits(true);}),
+       tourButton(row.stop?'View tour':'Add to tour',()=>{
+        if(row.stop){visitView='tour';visitStatus='';renderVisits(true);return;}
+        const result=addVisit(visits,row,true);
+        setVisitList(result.list||visits,result.message,true);
+       }),
+       tourButton('Remove home',()=>setVisitList(visits.filter(x=>x.url!==row.url),'Removed home.',true)));
+     }else{
+      for(const [label,delta] of [['Earlier',-1],['Later',1]]){
+       const btn=tourButton(label,()=>{
+        const next=[...visits], a=next.indexOf(row), b=next.indexOf(stops[i+delta]);
+        if(b<0)return;
+        [next[a],next[b]]=[next[b],next[a]];
+        setVisitList(next,'Moved '+row.address+' '+label.toLowerCase()+'.',true);
+       });
+       btn.disabled=!stops[i+delta];btn.setAttribute('aria-label',label+': '+row.address);actions.append(btn);
+      }
+      actions.append(tourButton('Remove stop',()=>setVisitList(visits.map(x=>x===row?{...x,stop:false}:x),'Removed tour stop. The home is still saved.',true)));
+     }
+     item.append(actions);list.append(item);
+    });
+    visitContent.append(list);
+    if(visitView==='tour')drawRoute(stops.map(x=>x.address));
+   }
+  }
+  if(focus)title.focus();
+ }
+ function drawRoute(addresses){
+  const multiple=addresses.length>1;
+  const box=el('section','bsp-visit-route');
+  box.append(textNode('h3',multiple?'Map my tour':'Driving directions'));
+  const links=el('div','bsp-visit-actions');
+  links.append(tourAnchor(multiple?'Directions to first stop':'Navigate in Google Maps',tourGoogle([addresses[0]])));
+  if(multiple)links.append(tourAnchor('Navigate between stops',tourGoogle(addresses)));
+  box.append(links,textNode('p','For voice directions, open Google Maps and tap Start.'));
+  const form=el('form','bsp-visit-form'), label=el('label'), origin=el('input');
+  origin.type='text';origin.maxLength=180;origin.required=!multiple;
+  origin.placeholder=multiple?'Leave blank to start at stop 1':'For example: Walnut Creek BART';
+  label.append(document.createTextNode('Starting address or landmark'+(multiple?' (optional)':'')),origin);
+  const submit=el('button','bsp-visit-button');submit.type='submit';submit.textContent='Preview driving route on this site';
+  const output=el('div','bsp-visit-output');
+  form.append(label,textNode('p',multiple?'Leave blank for a home-to-home route. The route preview shares entered addresses with Google.':'The route preview shares entered addresses with Google. The site does not use your device location.'),submit,output);
+  form.addEventListener('submit',event=>{
+   event.preventDefault();clearPreview();output.replaceChildren();
+   const start=origin.value.trim();
+   if(!start&&!multiple)return;
+   if(/[\u0000-\u001f\u007f|]/.test(start)){output.append(textNode('p','Enter a starting address without special separators.'));return;}
+   const frame=el('iframe','bsp-visit-preview');
+   frame.title='Driving route preview on Blackstone';
+   frame.referrerPolicy='strict-origin-when-cross-origin';
+   const status=textNode('p','Loading route preview…');
+   status.setAttribute('role','status');
+   const ready=event=>{
+    if(event.source!==frame.contentWindow||event.origin!==PREVIEW_ORIGIN||event.data?.type!=='bsp-route-ready')return;
+    clearTimeout(timeout);window.removeEventListener('message',ready);status.remove();
+    frame.contentWindow.postMessage({type:'bsp-route-preview',origin:start||addresses[0],stops:start?addresses:addresses.slice(1)},PREVIEW_ORIGIN);
+   };
+   window.addEventListener('message',ready);
+   const timeout=setTimeout(()=>{
+    window.removeEventListener('message',ready);frame.remove();
+    status.textContent='Route preview unavailable. Use the Google Maps directions above.';
+   },11000);
+   clearPreview=()=>{clearTimeout(timeout);window.removeEventListener('message',ready);output.replaceChildren();clearPreview=()=>{};};
+   frame.src=PREVIEW_URL;output.append(status,frame);
+  });
+  origin.addEventListener('input',()=>clearPreview());
+  box.append(form);visitContent.append(box);
+ }
+ function mountDetailVisits(){
+  const head=document.getElementById('IDX-detailsHeaderActions');
+  const street=document.getElementById('IDX-detailsAddressStreet')?.textContent?.replace(/\s+/g,' ').trim();
+  const region=document.getElementById('IDX-detailsAddressRegion')?.textContent||'';
+  if(!head||!street||!region||head.querySelector('.bsp-visit-detail'))return;
+  const url=visitLink(location.href);
+  if(!url)return;
+  const directions=directionsFor({},[street],url);
+  if(!directions)return;
+  const address=visitAddress(new URL(directions).searchParams.get('destination'));
+  if(!address)return;
+  // Also require the same ZIP to be visible in the listing's own header.
+  const zip=address.match(/\b(\d{5})(?:-\d{4})?$/)?.[1];
+  if(!zip||!new RegExp('\\b'+zip+'\\b').test(region))return;
+  const home={url,address}, actions=el('div','bsp-visit-actions bsp-visit-detail');
+  const status=textNode('p','','bsp-visit-detail-status');status.setAttribute('role','status');
+  const map=tourButton('Map this home',()=>openVisits('single',map,home));
+  const tour=tourButton('',()=>{
+   const result=addVisit(visits,home,true);
+   if(result.list)persistVisits(result.list);
+   if(result.ok){tour.textContent='View tour';openVisits('tour',tour);}
+   else status.textContent=result.message;
+  });
+  tour.textContent=visits.some(item=>item.url===url&&item.stop)?'View tour':'Add to tour';
+  const saved=tourButton('Saved Homes / Tour',()=>openVisits('saved',saved));
+  actions.append(tourAnchor('Directions',directions),map,tour,saved,status);
+  head.append(actions);
+ }
+ function visitPinActions(data,body){
+  if(!data.directions)return;
+  let address='';
+  try{address=new URL(data.directions).searchParams.get('destination');}catch{}
+  const home={url:visitLink(data.url),address:visitAddress(address)};
+  if(!home.url||!home.address)return;
+  const row=el('div','bsp-visit-pin-actions'), status=textNode('span','','bsp-visit-pin-status');
+  status.setAttribute('role','status');
+  for(const stop of [false,true]){
+   const isAdded=()=>visits.some(x=>x.url===home.url&&(!stop||x.stop));
+   const label=()=>isAdded()?(stop?'View tour':'Map this home'):(stop?'Add to tour':'Save home');
+   const b=tourButton(label(),()=>{
+    if(isAdded()){openVisits(stop?'tour':'single',b,home.url);return;}
+    const result=addVisit(visits,home,stop);
+    if(result.list)persistVisits(result.list);
+    status.textContent=result.message;
+    row.querySelectorAll('button').forEach(button=>button.__bspUpdate());
+   });
+   b.__bspUpdate=()=>{b.textContent=label();};
+   row.append(b);
+  }
+  row.append(status);body.append(row);
+ }
+
  function cardElement(data){
   const card=el('article','bsp-pin-card');
   card.dataset.listingId=data.id;
@@ -700,6 +943,7 @@
    }
    body.appendChild(actions);
   }
+  visitPinActions(data,body);
   card.appendChild(body);
   return card;
  }
@@ -872,9 +1116,13 @@
   new MutationObserver(queue).observe(node,{childList:true,subtree:true});
  }
  function refresh(){
-  if(!isMapPage()) return;
+  if(!isMapPage()){
+   if(/\/idx\/details\/listing\//.test(location.pathname))mountDetailVisits();
+   return;
+  }
   document.body.classList.add('bsp-native-map');
   hookLeaflet();
+  mountVisits();
   hideNav();
   watchNode(document.getElementById('navigation-container'));
   document.querySelectorAll('.idx-nav-button-container-mobile').forEach(node=>watchNode(node.parentElement));
