@@ -42,9 +42,23 @@
     if(qr!=null)inp.dispatchEvent(new Event('input',{bubbles:true}));
   });
   const term=$('#m4'), m3=$('#m3'), p15=S.MORTGAGE15US;
+  // The Buy page has a dated, calculator-only weekly snapshot. Do not
+  // overwrite other pages' historical charts or the live daily index.
+  const weeklyDate=term?.dataset.weeklyDate||'', stamp=Date.parse(weeklyDate+'T00:00:00Z');
+  const buy30=Number(term?.dataset.weekly30), buy15=Number(term?.dataset.weekly15);
+  const buyWeekly=/^\d{4}-\d{2}-\d{2}$/.test(weeklyDate)&&Number.isFinite(stamp)&&
+    new Date(stamp).toISOString().slice(0,10)===weeklyDate&&stamp<=today&&
+    [buy30,buy15].every(v=>v>=1&&v<=20);
+  const weeklyHint=n=>{
+    const old=(today-stamp)>10*DAY;
+    return 'Editable '+(old?'historical ':'')+'estimate based on the <a href="https://www.freddiemac.com/pmms/pmms_archives">Freddie Mac</a> '+n+'-year national average, <b>'+
+      (n===15?buy15:buy30).toFixed(2)+'%</b> ('+fdate(weeklyDate)+'). Not a lender quote.';
+  };
+  if(buyWeekly&&qr==null)rateInputs.forEach(inp=>{const h=$('.rate-hint[data-for="'+inp.id+'"]');if(h)h.innerHTML=weeklyHint(30)});
   let LIVE=null; // daily values from /api/rates once they load (see below)
-  if(term&&m3&&p30&&p15&&qr==null){term.addEventListener('change',()=>{if(m3.dataset.auto!=='1')return;const h=$('.rate-hint[data-for="m3"]');
+  if(term&&m3&&(buyWeekly||(p30&&p15))&&qr==null){term.addEventListener('change',()=>{if(m3.dataset.auto!=='1')return;const h=$('.rate-hint[data-for="m3"]');
     if(term.value!=='15'&&LIVE){m3.value=LIVE.rate30;if(h)h.innerHTML=liveHint()}
+    else if(buyWeekly){const n=term.value==='15'?15:30;m3.value=(n===15?buy15:buy30).toFixed(2);if(h)h.innerHTML=weeklyHint(n)}
     else{const v=term.value==='15'?p15:p30;m3.value=v.value;if(h)h.innerHTML='Prefilled with the Freddie Mac '+(term.value==='15'?'15':'30')+'-yr average, <b>'+v.value.toFixed(2)+'%</b> (week of '+fdate(v.date)+'). <a href="rates.html">Rates &amp; sources</a>.'}
     m3.dispatchEvent(new Event('input',{bubbles:true}))})}
 
