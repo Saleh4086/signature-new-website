@@ -95,15 +95,40 @@
     Object.entries(fields).forEach(([k,v])=>{if(k!=='website_url')add(k,Array.isArray(v)?v.join(', '):v)});
     document.body.appendChild(f);HTMLFormElement.prototype.submit.call(f);setTimeout(()=>f.remove(),4000);
   }
-  // Only the configured Facebook rental campaign gets this CRM source label.
-  // Keep arbitrary URL values out of lead records and leave other forms unchanged.
-  function websiteLeadSource(fm, requestLocation, pageTitle){
+  // Preserve the exact Facebook campaign label. For direct, same-origin guide referrals,
+  // save only an allowlisted display label, never the referrer URL or its query.
+  function websiteLeadSource(fm, requestLocation, pageTitle, referrer){
     if(fm.dataset.lead==='property_management' && requestLocation.pathname==='/property-management.html'){
       const query=new URLSearchParams(requestLocation.search);
       const matching=(key, value)=>query.getAll(key).length===1&&query.get(key)===value;
       if(matching('utm_source','facebook')&&matching('utm_medium','social')&&matching('utm_campaign','blackstone_property_management')){
         return 'Website - Facebook (Blackstone Property Management)';
       }
+    }
+    const formKind=fm.dataset.lead;
+    const target=requestLocation.pathname;
+    const eligible=(formKind==='seller'&&target==='/sell.html')||
+      (formKind==='property_management'&&target==='/property-management.html');
+    if(eligible && referrer){
+      try {
+        const from=new URL(referrer);
+        if(from.origin===requestLocation.origin){
+          const labels=formKind==='seller'?{
+            '/guide-choose-east-bay-real-estate-agent.html':'East Bay Agent Guide',
+            '/guide-buying-selling-concord-ca.html':'Concord Guide',
+            '/what-to-fix-before-selling-east-bay-home.html':'Seller Prep Guide',
+            '/rent-out-or-sell-east-bay-home.html':'Rent or Sell Guide'
+          }:{
+            '/rent-out-or-sell-east-bay-home.html':'Rent or Sell Guide',
+            '/east-bay-property-management-rental-turnover.html':'Rental Turnover Guide',
+            '/guide-california-landlord-property-management-guide.html':'California Landlord Guide',
+            '/guide-rental-property-investment-analysis.html':'Rental Investment Guide'
+          };
+          if(Object.prototype.hasOwnProperty.call(labels,from.pathname)){
+            return 'Website - Guide: '+labels[from.pathname];
+          }
+        }
+      } catch(_) { /* Missing or malformed referrer falls back to the existing label. */ }
     }
     return 'Website - '+pageTitle;
   }
@@ -120,7 +145,7 @@
         :{fields,name:fields.name||fields.full_name||'',email:fields.email||'',phone:fields.phone||fields.mobile||'',
           lead_type:fields.lead_type||fields.interest||fields.service||'',property_address:fields.property_address||fields.address||fields.property||'',
           city:fields.city||fields.desired_city||'',timeline:fields.timeline||fields.move_timeline||'',motivation:fields.motivation||fields.reason||'',
-          message:fields.message||fields.notes||fields.property_details||fields.repair_details||'',page:location.pathname,source:websiteLeadSource(fm,location,document.title),
+          message:fields.message||fields.notes||fields.property_details||fields.repair_details||'',page:location.pathname,source:websiteLeadSource(fm,location,document.title,document.referrer),
           consent_to_contact:fields.consent_to_contact==='true'};
       try{
         const r=await fetch(repair?'/api/master-repair':'/api/leads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
