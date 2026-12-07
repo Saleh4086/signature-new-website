@@ -45,7 +45,7 @@
   // The Buy page has a dated, calculator-only weekly snapshot. Do not
   // overwrite other pages' historical charts or the live daily index.
   const weeklyDate=term?.dataset.weeklyDate||'', stamp=Date.parse(weeklyDate+'T00:00:00Z');
-  const buy30=Number(term?.dataset.weekly30), buy15=Number(term?.dataset.weekly15);
+  const buy30=Number(term?.getAttribute('data-weekly-30')), buy15=Number(term?.getAttribute('data-weekly-15'));
   const buyWeekly=/^\d{4}-\d{2}-\d{2}$/.test(weeklyDate)&&Number.isFinite(stamp)&&
     new Date(stamp).toISOString().slice(0,10)===weeklyDate&&stamp<=today&&
     [buy30,buy15].every(v=>v>=1&&v<=20);
