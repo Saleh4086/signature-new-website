@@ -116,6 +116,8 @@
           const labels=formKind==='seller'?{
             '/guide-choose-east-bay-real-estate-agent.html':'East Bay Agent Guide',
             '/guide-buying-selling-concord-ca.html':'Concord Guide',
+            '/selling-a-brentwood-home-vs-new-construction.html':'Brentwood Seller Guide',
+            '/farsi-speaking-real-estate-broker-east-bay.html':'Bilingual East Bay Guide',
             '/what-to-fix-before-selling-east-bay-home.html':'Seller Prep Guide',
             '/rent-out-or-sell-east-bay-home.html':'Rent or Sell Guide'
           }:{
