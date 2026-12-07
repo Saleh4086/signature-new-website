@@ -44,8 +44,8 @@
   const term=$('#m4'), m3=$('#m3'), p15=S.MORTGAGE15US;
   // The Buy page has a dated, calculator-only weekly snapshot. Do not
   // overwrite other pages' historical charts or the live daily index.
-  const weeklyDate=term?.dataset.weeklyDate||'', stamp=Date.parse(weeklyDate+'T00:00:00Z');
-  const buy30=Number(term?.getAttribute('data-weekly-30')), buy15=Number(term?.getAttribute('data-weekly-15'));
+  let weeklyDate=term?.dataset.weeklyDate||'', stamp=Date.parse(weeklyDate+'T00:00:00Z');
+  let buy30=Number(term?.getAttribute('data-weekly-30')), buy15=Number(term?.getAttribute('data-weekly-15'));
   const buyWeekly=/^\d{4}-\d{2}-\d{2}$/.test(weeklyDate)&&Number.isFinite(stamp)&&
     new Date(stamp).toISOString().slice(0,10)===weeklyDate&&stamp<=today&&
     [buy30,buy15].every(v=>v>=1&&v<=20);
@@ -106,6 +106,27 @@
     const ac=window.AbortController?new AbortController():null,to=setTimeout(()=>{ac&&ac.abort()},4000);
     fetch('/api/rates',{headers:{Accept:'application/json'},credentials:'same-origin',signal:ac?ac.signal:undefined})
       .then(r=>r.ok?r.json():null).then(j=>{clearTimeout(to);try{applyLive(j)}catch(e){}}).catch(()=>{clearTimeout(to)});
+  }
+  if(buyWeekly&&qr==null&&window.fetch){
+    const ac=window.AbortController?new AbortController():null;
+    const timer=setTimeout(()=>ac?.abort(),4400);
+    fetch('/api/rates/weekly',{headers:{Accept:'application/json'},credentials:'same-origin',signal:ac?.signal})
+      .then(r=>r.ok?r.json():null).then(data=>{
+        clearTimeout(timer);
+        const d=data?.date, time=Date.parse(d+'T00:00:00Z');
+        const day=Math.floor(today/DAY)*DAY;
+        if(data?.source!=='Freddie Mac Primary Mortgage Market Survey'||!/^\d{4}-\d{2}-\d{2}$/.test(d)||
+          !Number.isFinite(time)||new Date(time).toISOString().slice(0,10)!==d||d<weeklyDate||
+          time>day||day-time>10*DAY||![data.rate30,data.rate15].every(v=>typeof v==='number'&&v>=1&&v<=20)) return;
+        weeklyDate=d;stamp=time;buy30=data.rate30;buy15=data.rate15;
+        rateInputs.forEach(inp=>{
+          const n=inp===m3&&term?.value==='15'?15:30;
+          if(inp.dataset.auto!=='1'||(n===30&&LIVE))return;
+          inp.value=(n===15?buy15:buy30).toFixed(2);
+          const h=$('.rate-hint[data-for="'+inp.id+'"]');if(h)h.innerHTML=weeklyHint(n);
+          inp.dispatchEvent(new Event('input',{bubbles:true}));
+        });
+      }).catch(()=>{clearTimeout(timer)});
   }
   // deep-link tabs: ?tool=afford|rentbuy
   const tool=qs.get('tool');if(tool){const b=$('.seg button[data-show="'+tool+'"]');b&&b.click()}
