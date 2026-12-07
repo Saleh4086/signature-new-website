@@ -162,6 +162,8 @@
           a.href='mailto:gharibyar61@gmail.com?subject='+encodeURIComponent(fm.dataset.subject||'Website inquiry')+'&body='+encodeURIComponent(mb);a.textContent='email Sal';st.append(a,document.createTextNode('.'));}
       }finally{busy=false;if(btn){btn.disabled=false;btn.innerHTML=label}}
     });
+    const guardedSubmit=fm.querySelector('button[data-lead-wait]');
+    if(guardedSubmit) guardedSubmit.disabled=false;
   });
 
   // Approved reviews only, via the Worker proxy. The section stays hidden when there are none or the call fails.

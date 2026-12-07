@@ -56,7 +56,7 @@
 <li><a href="guide-california-landlord-property-management-guide.html" style="color:var(--gold-2)">California landlord basics: leasing and maintenance</a></li>
 <li><a href="guide-rental-property-investment-analysis.html" style="color:var(--gold-2)">How to run the numbers before buying a rental</a></li>
 </ul></div></div>
- <form class="form-card rv" data-lead="property_management" data-subject="Rental Evaluation Lead">
+ <form class="form-card rv" data-lead="property_management" data-subject="Rental Evaluation Lead" method="post">
   <input type="hidden" name="lead_type" value="property_management">
   <h3 class="full" style="margin:0">Free rental evaluation</h3>
   <div class="field full"><label for="e1">Rental property address</label><input id="e1" name="property_address" required></div>
@@ -66,8 +66,9 @@
   <div class="field"><label for="e5">Phone</label><input id="e5" name="phone" type="tel" required autocomplete="tel"></div>
   <div class="field full"><label for="e6">Email</label><input id="e6" name="email" type="email" required autocomplete="email"></div>
   <div class="field full"><label for="e7">Notes</label><textarea id="e7" name="notes"></textarea></div>
-  <label class="consent full"><input type="checkbox" name="consent_to_contact" value="true" required> I agree to be contacted by Blackstone Signature Properties about my request by phone, text or email.</label><button class="btn btn-gold full" type="submit">Request my evaluation</button><p class="form-status full" role="status"></p><p class="note full">Your request goes directly to Sal. Prefer to talk? Call or text <a href="tel:+19257225144">(925) 722-5144</a>.</p>
- </form>
+  <label class="consent full"><input type="checkbox" name="consent_to_contact" value="true" required> I agree to be contacted by Blackstone Signature Properties about my request by phone, text or email.</label><button class="btn btn-gold full" type="submit" disabled data-lead-wait>Request my evaluation</button><p class="form-status full" role="status"></p><p class="note full">Your request goes directly to Sal. Prefer to talk? Call or text <a href="tel:+19257225144">(925) 722-5144</a>.</p>
+ <noscript><p class="full">To send this request, enable JavaScript or <a href="tel:+19257225144">call (925) 722-5144</a>.</p></noscript>
+</form>
 </div></section>
 <section class="sec bg-night" id="repair"><div class="wrap split" style="align-items:start">
  <div><div class="eyebrow rv">Tenants</div><h2 class="rv d1">Request a repair</h2><p class="lead rv d2">Current tenants can send maintenance details directly to Blackstone.</p>
@@ -104,7 +105,7 @@
 <nav class="mbar" aria-label="Quick contact">
  <a href="tel:+19257225144"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>Call</a><a href="sms:+19257225144"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Text</a><a href="mailto:gharibyar61@gmail.com"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>Email</a><a class="hot" href="sell.html#value"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1.5"/></svg>Value</a>
 </nav>
-<script src="assets/js/rates-latest.js" defer></script><script src="assets/js/main.eastbay20261106b.js?v=guide-labels-20261207" defer></script><script src="assets/js/live.js?v=b18a055115" defer></script>
+<script src="assets/js/rates-latest.js" defer></script><script src="assets/js/main.eastbay20261106b.js?v=lead-ready-20261207" defer></script><script src="assets/js/live.js?v=b18a055115" defer></script>
 <script src="assets/js/listings.js?v=4e8af703f2" defer></script><script src="assets/js/own-listings.js?v=20261205-availability" defer></script>
 <script src="assets/js/ai.js?v=rev20261103" defer></script>
 </body>
