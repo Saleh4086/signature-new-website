@@ -107,6 +107,16 @@
     }
     const formKind=fm.dataset.lead;
     const target=requestLocation.pathname;
+    // Attribute this guide's contact submissions using the existing CRM source field.
+    // Same-origin only, no query/referrer contents copied into the CRM.
+    if(formKind==='contact' && target==='/contact.html' && referrer){
+      try{
+        const from=new URL(referrer);
+        if(from.origin===requestLocation.origin && from.pathname==='/guide-first-time-home-buyer-guide-california.html'){
+          return 'Website - Guide: California First-Time Home Buyer';
+        }
+      }catch(_) { /* Keep the existing source if the referrer is missing or invalid. */ }
+    }
     const eligible=(formKind==='seller'&&target==='/sell.html')||
       (formKind==='property_management'&&target==='/property-management.html');
     if(eligible && referrer){
