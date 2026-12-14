@@ -99,7 +99,11 @@
   // save only an allowlisted display label, never the referrer URL or its query.
   // Keep the existing tel: link and number; count the tap, not a completed call.
   function guideMetricsOptOut(){return navigator.globalPrivacyControl===true||navigator.doNotTrack==='1';}
-  if(location.pathname==='/guide-first-time-home-buyer-guide-california.html'){
+  const GUIDE_CONTACT_SOURCES=new Map([
+    ['/guide-first-time-home-buyer-guide-california.html','California First-Time Home Buyer'],
+    ['/guide-buying-selling-concord-ca.html','Concord Guide']
+  ]);
+  if(GUIDE_CONTACT_SOURCES.has(location.pathname)){
     let lastGuideTap=-Infinity;
     document.addEventListener('click',event=>{
       const a=event.target?.closest?.('a[href]');
@@ -128,8 +132,9 @@
     if(formKind==='contact' && target==='/contact.html' && referrer){
       try{
         const from=new URL(referrer);
-        if(from.origin===requestLocation.origin && from.pathname==='/guide-first-time-home-buyer-guide-california.html'){
-          return 'Website - Guide: California First-Time Home Buyer';
+        const guide=GUIDE_CONTACT_SOURCES.get(from.pathname);
+        if(guide && from.origin===requestLocation.origin){
+          return 'Website - Guide: '+guide;
         }
       }catch(_) { /* Keep the existing source if the referrer is missing or invalid. */ }
     }

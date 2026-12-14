@@ -893,8 +893,12 @@ async function copyWebsiteLeadToAurum(payload, savedLead, env, page) {
 }
 
 // Guide performance only: aggregate actions, not visitors, phone numbers or form contents.
-const GUIDE_METRIC_PATH = "/guide-first-time-home-buyer-guide-california.html";
-const GUIDE_METRIC_SOURCE = "Website - Guide: California First-Time Home Buyer";
+const GUIDE_METRICS = [
+  {path:"/guide-first-time-home-buyer-guide-california.html", index:"first_time_buyer_ca",
+    source:"Website - Guide: California First-Time Home Buyer", formPages:["/contact.html"]},
+  {path:"/guide-buying-selling-concord-ca.html", index:"concord_ca",
+    source:"Website - Guide: Concord Guide", formPages:["/contact.html","/sell.html"]}
+];
 const GUIDE_METRIC_ORIGINS = new Set([
   "https://blackstonesignatureproperty.com",
   "https://www.blackstonesignatureproperty.com"
@@ -906,11 +910,11 @@ function guideMetricAllowed(request, env) {
     request.headers.get("Origin") === origin && (!fetchSite || fetchSite === "same-origin") &&
     request.headers.get("Sec-GPC") !== "1" && request.headers.get("DNT") !== "1";
 }
-function writeGuideMetric(env, event) {
-  if (event !== "call_tap" && event !== "form_completed") return;
+function writeGuideMetric(env, guide, event) {
+  if (!guide || (event !== "call_tap" && event !== "form_completed")) return;
   try {
     env?.GUIDE_INSIGHTS?.writeDataPoint({
-      indexes: ["first_time_buyer_ca"], blobs: [GUIDE_METRIC_PATH, event], doubles: [1]
+      indexes: [guide.index], blobs: [guide.path, event], doubles: [1]
     });
   } catch (_) { /* A metrics problem must not affect the site or a saved lead. */ }
 }
@@ -920,18 +924,18 @@ function handleGuideCallTap(request, env) {
   if (request.body || !guideMetricAllowed(request, env)) return response;
   try {
     const referrer = new URL(request.headers.get("Referer") || "");
-    if (referrer.origin === new URL(request.url).origin && referrer.pathname === GUIDE_METRIC_PATH) {
-      writeGuideMetric(env, "call_tap");
+    if (referrer.origin === new URL(request.url).origin) {
+      const guide = GUIDE_METRICS.find(guide => guide.path === referrer.pathname);
+      writeGuideMetric(env, guide, "call_tap");
     }
   } catch (_) { /* Missing or invalid referrer: do not record. */ }
   return response;
 }
 function recordGuideFormCompletion(request, env, input, payload, savedLead) {
-  if (savedLead?.id && input?.page === "/contact.html" && payload?.source === GUIDE_METRIC_SOURCE &&
-      input?.site_metrics_opt_out !== true && payload?.lead_type !== "tenant_repair" &&
-      guideMetricAllowed(request, env)) {
-    writeGuideMetric(env, "form_completed");
-  }
+  if (!savedLead?.id || input?.site_metrics_opt_out === true || payload?.lead_type === "tenant_repair" ||
+      !guideMetricAllowed(request, env)) return;
+  const guide = GUIDE_METRICS.find(guide => guide.source === payload?.source && guide.formPages.includes(input?.page));
+  writeGuideMetric(env, guide, "form_completed");
 }
 
 async function handleLeadCapture(request, env) {
