@@ -97,6 +97,22 @@
   }
   // Preserve the exact Facebook campaign label. For direct, same-origin guide referrals,
   // save only an allowlisted display label, never the referrer URL or its query.
+  // Keep the existing tel: link and number; count the tap, not a completed call.
+  function guideMetricsOptOut(){return navigator.globalPrivacyControl===true||navigator.doNotTrack==='1';}
+  if(location.pathname==='/guide-first-time-home-buyer-guide-california.html'){
+    let lastGuideTap=-Infinity;
+    document.addEventListener('click',event=>{
+      const a=event.target?.closest?.('a[href]');
+      const href=a?.getAttribute('href')||'';
+      if(!/^tel:/i.test(href)||guideMetricsOptOut())return;
+      if(!/^(?:1)?9257225144$/.test(href.slice(4).replace(/\D/g,'')))return;
+      const now=Date.now();
+      if(now-lastGuideTap<1800)return;
+      lastGuideTap=now;
+      try{fetch('/api/guide-call-tap',{method:'POST',keepalive:true,credentials:'omit',referrerPolicy:'same-origin'}).catch(()=>{});}catch(_){}
+    },{passive:true});
+  }
+
   function websiteLeadSource(fm, requestLocation, pageTitle, referrer){
     if(fm.dataset.lead==='property_management' && requestLocation.pathname==='/property-management.html'){
       const query=new URLSearchParams(requestLocation.search);
@@ -158,6 +174,7 @@
           lead_type:fields.lead_type||fields.interest||fields.service||'',property_address:fields.property_address||fields.address||fields.property||'',
           city:fields.city||fields.desired_city||'',timeline:fields.timeline||fields.move_timeline||'',motivation:fields.motivation||fields.reason||'',
           message:fields.message||fields.notes||fields.property_details||fields.repair_details||'',page:location.pathname,source:websiteLeadSource(fm,location,document.title,document.referrer),
+          ...(guideMetricsOptOut()?{site_metrics_opt_out:true}:{}),
           consent_to_contact:fields.consent_to_contact==='true'};
       try{
         const r=await fetch(repair?'/api/master-repair':'/api/leads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});

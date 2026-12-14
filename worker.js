@@ -892,6 +892,48 @@ async function copyWebsiteLeadToAurum(payload, savedLead, env, page) {
   finally { clearTimeout(timeout); }
 }
 
+// Guide performance only: aggregate actions, not visitors, phone numbers or form contents.
+const GUIDE_METRIC_PATH = "/guide-first-time-home-buyer-guide-california.html";
+const GUIDE_METRIC_SOURCE = "Website - Guide: California First-Time Home Buyer";
+const GUIDE_METRIC_ORIGINS = new Set([
+  "https://blackstonesignatureproperty.com",
+  "https://www.blackstonesignatureproperty.com"
+]);
+function guideMetricAllowed(request, env) {
+  const origin = new URL(request.url).origin;
+  const fetchSite = request.headers.get("Sec-Fetch-Site");
+  return env?.OFFLINE_PREVIEW !== "true" && GUIDE_METRIC_ORIGINS.has(origin) &&
+    request.headers.get("Origin") === origin && (!fetchSite || fetchSite === "same-origin") &&
+    request.headers.get("Sec-GPC") !== "1" && request.headers.get("DNT") !== "1";
+}
+function writeGuideMetric(env, event) {
+  if (event !== "call_tap" && event !== "form_completed") return;
+  try {
+    env?.GUIDE_INSIGHTS?.writeDataPoint({
+      indexes: ["first_time_buyer_ca"], blobs: [GUIDE_METRIC_PATH, event], doubles: [1]
+    });
+  } catch (_) { /* A metrics problem must not affect the site or a saved lead. */ }
+}
+function handleGuideCallTap(request, env) {
+  if (request.method !== "POST") return new Response(null, {status:405, headers:{Allow:"POST","Cache-Control":"no-store"}});
+  const response = new Response(null, {status:204,headers:{"Cache-Control":"no-store"}});
+  if (request.body || !guideMetricAllowed(request, env)) return response;
+  try {
+    const referrer = new URL(request.headers.get("Referer") || "");
+    if (referrer.origin === new URL(request.url).origin && referrer.pathname === GUIDE_METRIC_PATH) {
+      writeGuideMetric(env, "call_tap");
+    }
+  } catch (_) { /* Missing or invalid referrer: do not record. */ }
+  return response;
+}
+function recordGuideFormCompletion(request, env, input, payload, savedLead) {
+  if (savedLead?.id && input?.page === "/contact.html" && payload?.source === GUIDE_METRIC_SOURCE &&
+      input?.site_metrics_opt_out !== true && payload?.lead_type !== "tenant_repair" &&
+      guideMetricAllowed(request, env)) {
+    writeGuideMetric(env, "form_completed");
+  }
+}
+
 async function handleLeadCapture(request, env) {
   const cors = leadCorsHeaders(request);
   if (request.method === "OPTIONS") {
@@ -918,6 +960,7 @@ async function handleLeadCapture(request, env) {
 
   try {
     const savedLead = await insertSupabaseLead(payload, env);
+    recordGuideFormCompletion(request, env, input, payload, savedLead);
     const brokerageMirror = await mirrorWebsiteLead(payload, savedLead, env);
     // Optional AURUM copy after CRM save; failure never blocks existing CRM or email flow.
     await copyWebsiteLeadToAurum(payload, savedLead, env, input?.page);
@@ -1329,6 +1372,8 @@ const worker = {
     if (url.pathname === "/api/master-repair" || url.pathname === "/api/master-repair/") {
       return handleMasterRepairProxy(request);
     }
+
+    if (normalized==='/api/guide-call-tap')return handleGuideCallTap(request,env);
 
     if (url.pathname === "/api/leads" || url.pathname === "/api/leads/") {
       return handleLeadCapture(request, env);
