@@ -20,17 +20,23 @@
   const tiles=()=>L.tileLayer(TILE_URL,{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'});
   const pinIcon=(l,hot)=>L.divIcon({className:'pin-wrap',html:'<span class="pin'+(hot?' hot':'')+(l.own?' own':'')+'" data-id="'+l.id+'">'+(l.own?(l.status==='sold'?'Sold':l.status==='pending'?'Pending':l.price?short(l.price)+(l.status==='rental'?'/mo':''):l.badge):short(l.price))+'</span>',iconSize:[0,0]});
 
+  // Use a real link so tap, Enter and open-in-new-tab work without Leaflet's click forwarding.
+  const linkedPinIcon=l=>{
+    const href=l.link.replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    const label='Open MLS listing for '+l.title;
+    return L.divIcon({className:'pin-wrap',html:'<a class="pin own" href="'+href+'" aria-label="'+label+'" style="text-decoration:none">'+short(l.price)+'</a>',iconSize:[0,0]});
+  };
+
   // Mini map on the home page
   const mini=$('#minimap');
   if(mini&&L){const m=L.map(mini,{scrollWheelZoom:false,zoomControl:false,attributionControl:true,dragging:!L.Browser.mobile}).setView([37.94,-121.86],10);tiles().addTo(m);
     PINNED.forEach(l=>{
       // Active brokerage pins with a property URL open the property, not the generic search.
       const direct=l.own&&l.status==='for-sale'&&l.link;
-      const target=direct||('search.html'+(l.own?'':'?city='+encodeURIComponent(l.city)));
-      L.marker([l.lat,l.lng],{icon:pinIcon(l),keyboard:!!direct,title:direct?'View listing: '+plain(l.title):''})
-        .addTo(m).on('click',()=>{location.href=target});
+      if(direct){L.marker([l.lat,l.lng],{icon:linkedPinIcon(l),keyboard:false}).addTo(m);return}
+      L.marker([l.lat,l.lng],{icon:pinIcon(l),keyboard:false}).addTo(m).on('click',()=>location.href='search.html'+(l.own?'':'?city='+encodeURIComponent(l.city)));
     });
-    if(OWN){const d=mini.parentElement.querySelector('.disclaimer');if(d)d.innerHTML='Pins show <b>Sal’s own listings</b> (For Sale, Pending, Sold and For Rent) at their address. Select a linked For Sale pin to open that property. Use Open MLS Map Search to browse the full MLS.';mini.setAttribute('aria-label','Map of the East Bay with Sal’s listings')}
+    if(OWN){const d=mini.parentElement.querySelector('.disclaimer');if(d)d.innerHTML='Pins show <b>Sal’s own listings</b> (For Sale, Pending, Sold and For Rent) at their address. Select a linked For Sale pin to open that property. Use Open MLS Map Search to browse the full MLS.';mini.setAttribute('role','region');mini.setAttribute('aria-label','Map of the East Bay with Sal’s listings')}
     else if(PINNED.length){const d=mini.parentElement.querySelector('.disclaimer');if(d)d.textContent+=' Sample listings on this preview map are illustrative only and are not offers of real property.';mini.setAttribute('aria-label','East Bay map preview with illustrative sample listings')}}
 
   const mapEl=$('#map'); if(!mapEl||!L)return;
