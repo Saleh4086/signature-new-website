@@ -207,7 +207,7 @@
     const fields = { name, email: bits.email, phone: bits.phone, message: message.slice(0, 2000), source: 'chatbot' };
     const body = {
       name, email: bits.email, phone: bits.phone, message: fields.message,
-      page: location.pathname, source: 'chatbot', lead_type: 'contact', consent_to_contact: true, fields
+      page: location.pathname, source: 'chatbot', lead_type: 'contact', consent_to_contact: false, fields
     };
     fetch('/api/leads', {
       method: 'POST',

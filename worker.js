@@ -427,16 +427,6 @@ async function handleChat(request, env) {
 
   const apiKey = env?.GEMINI_API_KEY || env?.Gemini_API_KEY;
 
-  if (!apiKey) {
-    return json(
-      {
-        error:
-          "GEMINI_API_KEY is missing from the Worker runtime. Add it under Worker Settings → Variables and Secrets, then deploy."
-      },
-      500
-    );
-  }
-
   const url = new URL(request.url);
   let body = {};
 
@@ -460,7 +450,8 @@ async function handleChat(request, env) {
       ok: true,
       route: "/api/chat",
       methodReceived: request.method,
-      geminiKeyConfigured: true,
+      geminiKeyConfigured: !!apiKey,
+      chatProvider: env?.WEBSITE_CHAT_PROVIDER === "aurum" ? "aurum" : "gemini",
       instructions:
         "The Blackstone Signature Properties & Investments widget sends the visitor message to this route."
     });
@@ -478,6 +469,13 @@ async function handleChat(request, env) {
   const instantReply = directAnswer(message);
   if (instantReply) {
     return json({ reply: instantReply, cached: true });
+  }
+  const aurumReply = await tryAurumChat(env, message, body.history);
+  if (aurumReply) {
+    return json({ reply: aurumReply.reply, sources: aurumReply.sources, provider: "aurum" });
+  }
+  if (!apiKey) {
+    return json({ error: "GEMINI_API_KEY is missing from the Worker runtime. Add it under Worker Settings → Variables and Secrets, then deploy." }, 500);
   }
 
   const cachedAnswer = null; // Never share conversation-dependent answers between visitors.
@@ -728,7 +726,7 @@ function buildLeadPayload(input, requestUrl) {
     notes: notes || null,
     ai_rating: leadType === "tenant_repair" ? "priority" : "warm",
     ai_summary: aiSummary,
-    consent_to_contact: input?.consent_to_contact === true
+    consent_to_contact: input?.consent_to_contact === true && (!/chatbot/i.test(source) || input?.consent_explicit === true)
   };
 
   return payload;
@@ -860,36 +858,238 @@ async function mirrorWebsiteLead(payload, savedLead, env) {
   } catch {return {enabled:true,received:false};}
 }
 
-async function copyWebsiteLeadToAurum(payload, savedLead, env, page) {
-  if (!env.AURUM_WEBSITE_LEAD_TOKEN || !env.AURUM_WEBSITE_LEAD_URL) return;
-  if (payload.lead_type === "tenant_repair") return; // Preserve the dedicated Property OS repair workflow.
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
+
+// phase4-website:start — CRM fold-in + Aurum public chat (no sends; drip is
+// only ever queued as "Pending Approval", never "Scheduled").
+var PHASE4_SUPABASE_URL = "https://omzplyoawtnxqbuefsuh.supabase.co";
+function phase4SharedLeadId(savedLead) {
+  const id = String(savedLead?.id || "");
+  return /^[a-zA-Z0-9_-]{8,100}$/.test(id) ? id : crypto.randomUUID();
+}
+async function phase4Supabase(env, path, options = {}) {
+  const key = env?.SUPABASE_SERVICE_ROLE_KEY;
+  if (!key) return { ok: false, status: 0, data: null, error: "SUPABASE_SERVICE_ROLE_KEY missing" };
   try {
-    const endpoint = new URL(env.AURUM_WEBSITE_LEAD_URL);
-    if (endpoint.protocol !== "https:" || endpoint.hostname !== "aurumphase2test.gharibyar61.workers.dev" ||
-        endpoint.pathname !== "/api/website-leads/intake") throw Error("Invalid AURUM intake URL");
-    const rentalType = /^property[_ -]management$/i.test(payload.lead_type || "");
-    const leadType = rentalType ? "property-management" :
-      /seller|sell|valuation/i.test(payload.lead_type || "") ? "seller" :
-      /buyer|buy|purchase|home_search/i.test(payload.lead_type || "") ? "buyer" : "general";
-    const attribution = rentalType && page === "/property-management.html" &&
-      payload.source === "Website - Facebook (Blackstone Property Management)"
-      ? {utmSource:"facebook",utmMedium:"social",utmCampaign:"blackstone_property_management"} : {};
-    const id = savedLead?.id && /^[a-zA-Z0-9_-]{8,100}$/.test(String(savedLead.id))
-      ? String(savedLead.id) : crypto.randomUUID();
-    const response = await fetch(endpoint.href, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: "Bearer " + env.AURUM_WEBSITE_LEAD_TOKEN },
-      body: JSON.stringify({ source: "main", submissionId: id, name: payload.name,
-        email: payload.email || "", phone: payload.phone || "", leadType,
-        propertyAddress: payload.property_address || "", request: payload.lead_type || "general",
-        message: String(payload.notes || "").slice(0,500), ...attribution }),
-      signal: controller.signal
+    const response = await fetch(PHASE4_SUPABASE_URL + "/rest/v1/" + path, {
+      method: options.method || "GET",
+      signal: AbortSignal.timeout(6000),
+      headers: {
+        "Content-Type": "application/json",
+        "apikey": key,
+        "Authorization": "Bearer " + key,
+        "Prefer": "return=representation"
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined
     });
-    if (!response.ok) console.error("AURUM main website lead copy failed", response.status);
-  } catch (error) { console.error("AURUM main website lead copy unavailable", String(error)); }
-  finally { clearTimeout(timeout); }
+    const raw = await response.text();
+    let data = null;
+    try { data = raw ? JSON.parse(raw) : null; } catch { data = raw; }
+    const error = response.ok ? null
+      : String(data?.message || data?.details || data?.code || raw || ("Supabase " + response.status)).slice(0, 200);
+    return { ok: response.ok, status: response.status, data, error };
+  } catch (error) {
+    return { ok: false, status: 0, data: null, error: String(error?.message || error).slice(0, 200) };
+  }
+}
+function phase4SplitName(name) {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length || /^website$/i.test(parts[0])) return { first: "Website", last: "Lead" };
+  return { first: parts[0].slice(0, 80), last: parts.slice(1).join(" ").slice(0, 80) || null };
+}
+async function foldLeadIntoCrm(payload, savedLead, env) {
+  const sharedLeadId = phase4SharedLeadId(savedLead);
+  const base = { shared_lead_id: sharedLeadId };
+  if (payload.lead_type === "tenant_repair") return { ...base, ok: true, skipped: "tenant_repair" };
+  const owner = env?.CRM_OWNER_USER_ID;
+  if (!owner || !env?.SUPABASE_SERVICE_ROLE_KEY) {
+    console.error("Phase4 CRM fold-in not configured (owner/service key)");
+    return { ...base, ok: false, stage: "config", error: "CRM_OWNER_USER_ID or SUPABASE_SERVICE_ROLE_KEY missing" };
+  }
+  const marker = "phase4:lead:" + sharedLeadId;
+  const noteLine = "[" + marker + "] Website lead (" + payload.lead_type + ") via " + payload.source +
+    "; consent_to_contact=" + (payload.consent_to_contact === true) +
+    (payload.property_address ? "; property: " + payload.property_address : "") +
+    (payload.city ? "; city: " + payload.city : "") + ".";
+  const select = "id,first_name,last_name,email,phone,notes,marketing_opt_out,contact_type";
+  let contact = null;
+  const lookups = [];
+  if (payload.email) lookups.push("crm_contacts?select=" + select + "&user_id=eq." + owner + "&email=eq." + encodeURIComponent(payload.email) + "&limit=1");
+  if (payload.phone) {
+    const digits = String(payload.phone).replace(/\D/g, "");
+    for (const variant of [...new Set([payload.phone, digits, digits.length === 10 ? "+1" + digits : ""])].filter(Boolean)) {
+      lookups.push("crm_contacts?select=" + select + "&user_id=eq." + owner + "&phone=eq." + encodeURIComponent(variant) + "&limit=1");
+    }
+  }
+  for (const path of lookups) {
+    const found = await phase4Supabase(env, path);
+    if (!found.ok) {
+      console.error("Phase4 CRM contact lookup failed", found.status, found.error);
+      return { ...base, ok: false, stage: "contact_lookup", status: found.status, error: found.error };
+    }
+    if (Array.isArray(found.data) && found.data[0]) { contact = found.data[0]; break; }
+  }
+  let contactCreated = false;
+  if (!contact) {
+    const { first, last } = phase4SplitName(payload.name);
+    const created = await phase4Supabase(env, "crm_contacts", {
+      method: "POST",
+      body: {
+        user_id: owner, first_name: first, last_name: last,
+        email: payload.email || null, phone: payload.phone || null,
+        contact_type: "Lead", notes: noteLine, marketing_opt_out: false
+      }
+    });
+    if (!created.ok || !created.data?.[0]?.id) {
+      console.error("Phase4 CRM contact create failed", created.status, created.error);
+      return { ...base, ok: false, stage: "contact_create", status: created.status, error: created.error || "no contact returned" };
+    }
+    contact = created.data[0];
+    contactCreated = true;
+  } else {
+    const updates = {};
+    if (!contact.email && payload.email) updates.email = payload.email;
+    if (!contact.phone && payload.phone) updates.phone = payload.phone;
+    if (!contact.contact_type || contact.contact_type === "Lead") updates.contact_type = "Lead";
+    if (!String(contact.notes || "").includes(marker)) {
+      updates.notes = [contact.notes, noteLine].filter(Boolean).join("\n").slice(0, 8000);
+    }
+    if (Object.keys(updates).length) {
+      const updated = await phase4Supabase(env, "crm_contacts?id=eq." + encodeURIComponent(contact.id), { method: "PATCH", body: updates });
+      if (!updated.ok) {
+        console.error("Phase4 CRM contact update failed", updated.status, updated.error);
+        return { ...base, ok: false, stage: "contact_update", status: updated.status, error: updated.error, contact_id: contact.id };
+      }
+      if (updated.data?.[0]) contact = { ...contact, ...updated.data[0] };
+    }
+  }
+  const result = { ...base, ok: true, contact_id: contact.id, contact_created: contactCreated };
+  // Drip: explicit consent only, never for opt-outs, email required.
+  // Status is ALWAYS "Pending Approval" (sender only sends "Scheduled");
+  // Saleh approves exact copy before anything can be flipped to Scheduled.
+  if (payload.consent_to_contact !== true) return { ...result, drip: { queued: false, skipped: "no_explicit_consent" } };
+  if (contact.marketing_opt_out) return { ...result, drip: { queued: false, skipped: "marketing_opt_out" } };
+  const dripEmail = payload.email || contact.email;
+  if (!dripEmail) return { ...result, drip: { queued: false, skipped: "no_email" } };
+  const existing = await phase4Supabase(env,
+    "crm_drip_queue?select=id,status,body&user_id=eq." + owner + "&contact_id=eq." + encodeURIComponent(contact.id) +
+    "&template_key=eq.lead-followup-pending&order=created_at.desc&limit=20");
+  if (!existing.ok) {
+    console.error("Phase4 CRM drip lookup failed", existing.status, existing.error);
+    return { ...result, ok: false, stage: "drip_lookup", status: existing.status, error: existing.error };
+  }
+  const prior = (Array.isArray(existing.data) ? existing.data : []).find((row) => String(row.body || "").includes("Reference: " + sharedLeadId));
+  if (prior) return { ...result, drip: { queued: true, duplicate: true, id: prior.id, status: prior.status } };
+  const first = phase4SplitName(payload.name).first;
+  const greeting = first === "Website" ? "Hi there," : "Hi " + first + ",";
+  const queued = await phase4Supabase(env, "crm_drip_queue", {
+    method: "POST",
+    body: {
+      user_id: owner, contact_id: contact.id, template_key: "lead-followup-pending",
+      scheduled_for: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      status: "Pending Approval",
+      subject: "Thanks for reaching out to Blackstone Signature Properties & Investments",
+      body: greeting + "\n\nThanks for contacting Blackstone Signature Properties & Investments. " +
+        "Sal Gharibyar received your request and will follow up shortly.\n\n" +
+        "If you need anything sooner, call or text (925) 722-5144, or just reply to this email.\n\n" +
+        "— Sal Gharibyar, Broker/Owner\nBlackstone Signature Properties & Investments\n\n" +
+        "If you'd rather not hear from us, reply and let us know.\nReference: " + sharedLeadId
+    }
+  });
+  if (!queued.ok || !queued.data?.[0]?.id) {
+    console.error("Phase4 CRM drip queue failed", queued.status, queued.error);
+    return { ...result, ok: false, stage: "drip_queue", status: queued.status, error: queued.error || "no queue row returned" };
+  }
+  console.log("Phase4 CRM fold-in ok", sharedLeadId, "contact", contact.id, "drip Pending Approval", queued.data[0].id);
+  return { ...result, drip: { queued: true, id: queued.data[0].id, status: "Pending Approval" } };
+}
+async function tryAurumChat(env, message, history) {
+  if (env?.WEBSITE_CHAT_PROVIDER !== "aurum") return null;
+  if (!env?.AURUM?.fetch || !env?.AURUM_WEBSITE_LEAD_TOKEN) {
+    console.error("Phase4 Aurum chat not configured (binding/token); falling back to Gemini");
+    return null;
+  }
+  try {
+    const clean = (Array.isArray(history) ? history : []).slice(-4)
+      .filter((item) => item && typeof item.text === "string" && item.text.trim())
+      .map((item) => ({ role: item.role === "model" || item.role === "assistant" ? "assistant" : "user", text: item.text.trim().slice(0, 1200) }));
+    const response = await env.AURUM.fetch("https://aurumphase2test.gharibyar61.workers.dev/api/public/chat", {
+      method: "POST",
+      signal: AbortSignal.timeout(10000),
+      headers: { "content-type": "application/json", authorization: "Bearer " + env.AURUM_WEBSITE_LEAD_TOKEN },
+      body: JSON.stringify({ source: "main", message: String(message).slice(0, 2500), history: clean })
+    });
+    const data = await response.json().catch(() => null);
+    const reply = String(data?.reply || data?.message || data?.text || data?.response || "").trim();
+    if (!response.ok || !reply) {
+      console.error("Phase4 Aurum chat fallback to Gemini, status", response.status);
+      return null;
+    }
+    const sources = (Array.isArray(data?.sources) ? data.sources : [])
+      .filter((s) => s && typeof s.url === "string" && s.url.startsWith("https://"))
+      .slice(0, 4).map((s) => ({ title: String(s.title || "Source").slice(0, 120), url: s.url }));
+    return { reply: reply.slice(0, 8000), sources };
+  } catch (error) {
+    console.error("Phase4 Aurum chat unavailable; falling back to Gemini", String(error?.message || error));
+    return null;
+  }
+}
+// phase4-website:end
+
+async function copyWebsiteLeadToAurum(payload, savedLead, env, page) {
+  // Phase 4: service binding to Aurum (public workers.dev fetch would 1042).
+  // submissionId = CRM lead id = shared ID. Failure never blocks the lead.
+  if (env?.AURUM_WEBSITE_LEAD_ENABLED !== "true") return { enabled: false, ok: false, skipped: "flag_off" };
+  if (payload.lead_type === "tenant_repair") return { enabled: true, ok: false, skipped: "tenant_repair" };
+  if (!env.AURUM_WEBSITE_LEAD_TOKEN) {
+    console.error("Phase4 Aurum lead copy not configured (token)");
+    return { enabled: true, ok: false, error: "token_missing" };
+  }
+  try {
+    const rentalType = /^property[_ -]management$/i.test(payload.lead_type || "");
+    const leadType = rentalType ? "property-management" : /seller|sell|valuation/i.test(payload.lead_type || "") ? "seller" : /buyer|buy|purchase|home_search/i.test(payload.lead_type || "") ? "buyer" : "general";
+    const attribution = rentalType && page === "/property-management.html" && payload.source === "Website - Facebook (Blackstone Property Management)" ? { utmSource: "facebook", utmMedium: "social", utmCampaign: "blackstone_property_management" } : {};
+    const id = phase4SharedLeadId(savedLead);
+    const init = {
+      method: "POST",
+      signal: AbortSignal.timeout(5000),
+      headers: { "content-type": "application/json", authorization: "Bearer " + env.AURUM_WEBSITE_LEAD_TOKEN },
+      body: JSON.stringify({
+        source: "main",
+        submissionId: id,
+        sharedLeadId: id,
+        crmLeadId: id,
+        consent_to_contact: payload.consent_to_contact === true,
+        sourceDetail: payload.source || "",
+        page: page || "",
+        name: payload.name,
+        email: payload.email || "",
+        phone: payload.phone || "",
+        leadType,
+        propertyAddress: payload.property_address || "",
+        request: payload.lead_type || "general",
+        message: String(payload.notes || "").slice(0, 500),
+        ...attribution
+      })
+    };
+    let response;
+    if (env?.AURUM?.fetch) {
+      response = await env.AURUM.fetch("https://aurumphase2test.gharibyar61.workers.dev/api/website-leads/intake", init);
+    } else if (env.AURUM_WEBSITE_LEAD_URL) {
+      const endpoint = new URL(env.AURUM_WEBSITE_LEAD_URL);
+      if (endpoint.protocol !== "https:" || endpoint.hostname !== "aurumphase2test.gharibyar61.workers.dev" || endpoint.pathname !== "/api/website-leads/intake") throw Error("Invalid AURUM intake URL");
+      response = await fetch(endpoint.href, init);
+    } else {
+      console.error("Phase4 Aurum lead copy not configured (AURUM service binding)");
+      return { enabled: true, ok: false, error: "aurum_binding_missing", submission_id: id };
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) console.error("Phase4 Aurum lead copy failed", response.status, id);
+    else console.log("Phase4 Aurum lead copy ok", response.status, id, data?.duplicate ? "duplicate" : "new");
+    return { enabled: true, ok: response.ok, status: response.status, duplicate: data?.duplicate === true, submission_id: id };
+  } catch (error) {
+    console.error("Phase4 Aurum lead copy unavailable", String(error?.message || error));
+    return { enabled: true, ok: false, error: String(error?.message || error).slice(0, 160) };
+  }
 }
 
 // Guide performance only: aggregate actions, not visitors, phone numbers or form contents.
@@ -967,7 +1167,8 @@ async function handleLeadCapture(request, env) {
     recordGuideFormCompletion(request, env, input, payload, savedLead);
     const brokerageMirror = await mirrorWebsiteLead(payload, savedLead, env);
     // Optional AURUM copy after CRM save; failure never blocks existing CRM or email flow.
-    await copyWebsiteLeadToAurum(payload, savedLead, env, input?.page);
+    const crmFoldIn = await foldLeadIntoCrm(payload, savedLead, env);
+    const aurumCopy = await copyWebsiteLeadToAurum(payload, savedLead, env, input?.page);
 
     // Add-on only: tenant repair requests are copied to Property OS AFTER CRM save succeeds.
     // Property OS delivery is intentionally non-blocking for the website/CRM chain.
@@ -981,6 +1182,8 @@ async function handleLeadCapture(request, env) {
       ok: true,
       message: "Thank you. Your request was received and Sal will follow up shortly.",
       lead_id: savedLead?.id || null,
+      crm_fold_in: crmFoldIn,
+      aurum_copy: aurumCopy,
       ...(brokerageMirror.enabled ? {brokerage_os_received: brokerageMirror.received} : {}),
       ...(payload.lead_type === "tenant_repair" ? { repair_os_received: Boolean(repair_os?.ok) } : {})
     }, 200, cors);
@@ -1065,7 +1268,11 @@ function cleanListing(x,id){
   let photos=[];if(Array.isArray(x.photos)){for(const p of x.photos.slice(0,LISTING_PHOTOS_MAX)){const u=listingUrl(p);if(u===null)return {error:'Photos must be web links.'};if(u&&!photos.includes(u))photos.push(u)}}
   if(photo&&!photos.includes(photo)&&!photos.length)photos.push(photo);
   const out={id:String(id),status,address,price:listingText(x.price,60),meta:listingText(x.meta,LISTING_META_MAX),photo:photos[0]||'',photos,url,apply};
-  for(const k of ['beds','baths','sqft']){const n=Number(x[k]);if(x[k]!==''&&x[k]!=null&&Number.isFinite(n)&&n>0&&n<1e6)out[k]=Math.round(n*10)/10}
+  const listingSource = listingText(x.source, 40).toLowerCase().replace(/[^a-z0-9_-]/g, "");
+  if (listingSource) out.source = listingSource;
+  const listingOsId = String(x.osId == null ? "" : x.osId).replace(/[^0-9A-Za-z_:\-.]/g, "").slice(0, 160);
+  if (listingOsId) out.osId = listingOsId;
+  for (const k of ["beds", "baths", "sqft"]) {const n=Number(x[k]);if(x[k]!==''&&x[k]!=null&&Number.isFinite(n)&&n>0&&n<1e6)out[k]=Math.round(n*10)/10}
   const lat=Number(x.lat),lng=Number(x.lng);if(x.lat!=null&&x.lng!=null&&Number.isFinite(lat)&&Number.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180){out.lat=lat;out.lng=lng}
   return {item:out};
 }
@@ -1094,6 +1301,21 @@ async function handleListings(request,env,authorize){
   for(const [n,raw] of body.listings.entries()){const id=listingId(raw&&raw.id)||newListingId()+n;if(seen.has(id))continue;const c=cleanListing(raw,id);if(c.error)return listingsJson({error:`Listing ${n+1}: ${c.error}`},400);seen.add(id);out.push(c.item)}
   const cur=await readListings(env);const base=typeof body.base==='string'?body.base:null;
   if(cur.updated&&(!base||cur.updated>base))return listingsJson({error:'The listings were changed from another device or tab. The latest list has been loaded; please make your change again.',conflict:true,listings:cur.listings,updated:cur.updated},409);
+  {
+    const osStored = (cur.listings || []).filter((l) => l && (l.source === "os" || l.osId));
+    const represented = new Set();
+    for (let i = 0; i < out.length; i++) {
+      const match = osStored.find((l) => (out[i].osId && l.osId === out[i].osId) || (!out[i].osId && l.id === out[i].id && l.osId));
+      if (match) {
+        represented.add(match.osId || match.id);
+        if (out[i].source !== "os") out[i] = match;
+      }
+    }
+    for (const l of osStored) {
+      if (!represented.has(l.osId || l.id)) out.push(l);
+    }
+    if (out.length > LISTINGS_MAX) return listingsJson({ error: `Up to ${LISTINGS_MAX} listings can be saved (including OS-managed listings).` }, 400);
+  }
   let updated=new Date().toISOString();if(base&&updated<=base)updated=new Date(Date.parse(base)+1).toISOString();
   await env.LISTINGS.put(LISTINGS_KEY,JSON.stringify({listings:out,updated}));
   return listingsJson({ok:true,listings:out,updated});
@@ -1355,7 +1577,7 @@ const worker = {
       if(env?.IDX_ENABLED==='true' && env?.IDX_SEARCH_URL){try{const approved=new URL(env.IDX_SEARCH_URL);if(approved.protocol==='https:'&&!approved.username&&!approved.password)searchUrl=approved.href;}catch{}}
       return json({searchUrl,queryParameter:/^[a-zA-Z][a-zA-Z0-9_]{0,30}$/.test(env?.IDX_QUERY_PARAMETER||'')?env.IDX_QUERY_PARAMETER:''});
     }
-    if(normalized==='/api/health') return json({ok:true,offlinePreview:env?.OFFLINE_PREVIEW==='true',idxEnabled:env?.IDX_ENABLED==='true'});
+    if (normalized === "/api/health") return json({ ok: true, offlinePreview: env?.OFFLINE_PREVIEW === "true", idxEnabled: env?.IDX_ENABLED === "true", phase4: true, aurumLeadEnabled: env?.AURUM_WEBSITE_LEAD_ENABLED === "true", chatProvider: env?.WEBSITE_CHAT_PROVIDER === "aurum" ? "aurum" : "gemini" });
     if(url.pathname.startsWith('/api/')){
       const rejection=await guardApi(request,env); if(rejection)return rejection;
     }
