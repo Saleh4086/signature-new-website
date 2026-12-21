@@ -1660,7 +1660,7 @@ const worker = {
     if((request.method==='GET'||request.method==='HEAD')&&!url.pathname.startsWith('/api/')){
       const pageKey=normalized.replace(/\.html$/,'');
       const canonicalPath=pageKey==='/'?'/':CANONICAL_PAGE_PATHS.get(pageKey);
-      if(canonicalPath&&url.pathname!==canonicalPath){
+      if(canonicalPath&&pageKey!=='/privacy-policy'&&url.pathname!==canonicalPath){
         return new Response(null,{status:301,headers:{'Location':canonicalPath+url.search,'Cache-Control':'public, max-age=3600'}});
       }
     }
@@ -1668,7 +1668,7 @@ const worker = {
       return new Response(request.method==='HEAD'?null:DATA_DELETION_HTML,{status:200,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'public, max-age=300'}});
     }
     if(normalized==='/'||PUBLIC_PAGE_PATHS.has(normalized)||normalized==='/privacy-policy.html'){
-      const pageUrl=new URL(request.url);pageUrl.pathname=normalized==='/'?'/index.html':normalized+'.html';
+      const pageUrl=new URL(request.url);pageUrl.pathname=normalized==='/'?'/index.html':(normalized.endsWith('.html')?normalized:normalized+'.html');
       const pageResponse=await env.ASSETS.fetch(new Request(pageUrl,request));
       if(normalized.replace(/\.html$/,'')==='/privacy-policy'&&pageResponse.ok&&request.method==='GET'){
         const html=await pageResponse.text();
