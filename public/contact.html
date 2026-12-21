@@ -46,6 +46,8 @@
   <div class="field full"><label for="c3">Email</label><input id="c3" name="email" type="email" required autocomplete="email"></div>
   <div class="field"><label for="c4">I'm interested in</label><select id="c4" name="interest"><option>Buying</option><option>Selling</option><option>Investing</option><option>Renting</option><option>Property management</option><option>Something else</option></select></div>
   <div class="field"><label for="c5">Preferred language</label><select id="c5" name="language"><option>English</option><option>Farsi / فارسی</option></select></div>
+  <p class="note full" id="contact-property-label" hidden></p>
+  <input type="hidden" id="contact-property-address" name="property_address" disabled>
   <div class="field full"><label for="c6">Message</label><textarea id="c6" name="message" required></textarea></div>
   <label class="consent full"><input type="checkbox" name="consent_to_contact" value="true" required> I agree to be contacted by Blackstone Signature Properties about my request by phone, text or email.</label><button class="btn btn-gold full" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg> Send to Sal</button><p class="form-status full" role="status"></p><p class="note full">Your request goes directly to Sal. Prefer to talk? Call or text <a href="tel:+19257225144">(925) 722-5144</a>.</p>
  </form>
@@ -75,7 +77,42 @@
  <a href="tel:+19257225144"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>Call</a><a href="sms:+19257225144"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Text</a><a href="mailto:gharibyar61@gmail.com"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>Email</a><a class="hot" href="sell.html#value"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1.5"/></svg>Value</a>
 </nav>
 <script src="assets/js/rates-latest.js" defer></script><script src="assets/js/main.eastbay20261106b.js?v=guide-insights-20261214" defer></script><script src="assets/js/live.js?v=b18a055115" defer></script>
-<script>(function(){var p=new URLSearchParams(location.search),t=p.get('topic'),h=p.get('home');var s=document.getElementById('c4'),m=document.getElementById('c6');if(t&&s){for(var i=0;i<s.options.length;i++)if(s.options[i].text===t)s.selectedIndex=i}if(h&&m&&!m.value)m.value="I'm interested in homes like this: "+h+". ";})();</script>
+<script>
+(async function(){
+  const params=new URLSearchParams(location.search);
+  const topic=params.get('topic');
+  const expectedStatus={Buying:'for-sale',Renting:'rental'};
+  const homes=params.getAll('home');
+  const interest=document.getElementById('c4');
+  const addressField=document.getElementById('contact-property-address');
+  const label=document.getElementById('contact-property-label');
+  const submit=document.querySelector('#contact-form button[type="submit"]');
+  const normalize=s=>s.trim().replace(/\s+/g,' ').toLowerCase();
+
+  if(topic&&[...interest.options].some(option=>option.value===topic))interest.value=topic;
+  if(!Object.hasOwn(expectedStatus,topic)||homes.length!==1||!homes[0].trim()||homes[0].length>200)return;
+
+  submit.disabled=true;
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),2500);
+  try{
+    const response=await fetch('/api/listings',{headers:{Accept:'application/json'},signal:controller.signal});
+    if(!response.ok)return;
+    const data=await response.json();
+    if(!Array.isArray(data.listings))return;
+    const requested=normalize(homes[0]);
+    const matches=data.listings.filter(row=>row&&row.status===expectedStatus[topic]&&
+      typeof row.address==='string'&&normalize(row.address)===requested);
+    if(matches.length!==1)return;
+    const address=matches[0].address.trim();
+    addressField.value=address;
+    addressField.disabled=false;
+    label.textContent='Property: '+address;
+    label.hidden=false;
+  }catch(_){ /* Leave the normal contact form available if the listing cannot be verified. */ }
+  finally{clearTimeout(timeout);submit.disabled=false;}
+})();
+</script>
 <script src="assets/js/ai.js?v=rev20261103" defer></script>
 </body>
 </html>
