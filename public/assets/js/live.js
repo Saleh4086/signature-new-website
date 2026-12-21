@@ -375,7 +375,7 @@
       svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',move);
       svg.addEventListener('pointerleave',()=>{tip.hidden=true;xh.setAttribute('visibility','hidden');pg.innerHTML=''});
     };
-    $('#rng button').forEach(b=>b.addEventListener('click',()=>{range=+b.dataset.r;$$('#rng button').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()}));
+    $$('#rng button').forEach(b=>b.addEventListener('click',()=>{range=+b.dataset.r;$$('#rng button').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()}));
     $$('#keys button').forEach(b=>b.addEventListener('click',()=>{const s=b.dataset.s,p=b.getAttribute('aria-pressed')==='true';b.setAttribute('aria-pressed',!p);p?on.delete(s):on.add(s);draw()}));
     let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(draw,150)});draw();return draw;
   }
