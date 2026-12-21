@@ -1667,10 +1667,10 @@ const worker = {
     if((request.method==='GET'||request.method==='HEAD')&&normalized==='/data-deletion'){
       return new Response(request.method==='HEAD'?null:DATA_DELETION_HTML,{status:200,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'public, max-age=300'}});
     }
-    if(normalized==='/'||PUBLIC_PAGE_PATHS.has(normalized)){
+    if(normalized==='/'||PUBLIC_PAGE_PATHS.has(normalized)||normalized==='/privacy-policy.html'){
       const pageUrl=new URL(request.url);pageUrl.pathname=normalized==='/'?'/index.html':normalized+'.html';
       const pageResponse=await env.ASSETS.fetch(new Request(pageUrl,request));
-      if(normalized==='/privacy-policy'&&pageResponse.ok&&request.method==='GET'){
+      if(normalized.replace(/\.html$/,'')==='/privacy-policy'&&pageResponse.ok&&request.method==='GET'){
         const html=await pageResponse.text();
         if(!html.includes('Facebook Messenger and Instagram direct messages')){
           const updated=html.replace('August 14, 2026','December 21, 2026')
