@@ -1632,7 +1632,7 @@ const worker = {
     if (url.pathname === "/api/rates/weekly") {
       if (request.method !== "GET") return json({ error: "Method not allowed." }, 405, {Allow:"GET"});
       try {
-        const data=await loadWeeklySurvey();
+        const data=await loadWeeklySurvey(fetch, Date.now(), url.searchParams.get("history") === "1");
         if (data) return json({ ...data, source:"Freddie Mac Primary Mortgage Market Survey" }, 200, {"Cache-Control":"public, max-age=1800"});
       } catch (_) { /* Calculator keeps the dated fallback. */ }
       return json({error:"Weekly mortgage averages temporarily unavailable."},503,{"Cache-Control":"no-store"});
