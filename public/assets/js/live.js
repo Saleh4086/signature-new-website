@@ -93,7 +93,7 @@
     const top=$('.rates-top .rgrid');
     if(top&&!$('#r-MND30')){
       const card=(id,name,v,c,d,big)=>'<article class="rcard'+(big?' big':'')+'" id="'+id+'" data-sid="'+id+'" data-date="'+d+'" data-freq="daily"><div class="rc-top"><span class="rc-name">'+name+'</span><span class="rc-freq">daily · live</span></div><div class="rc-val"><b>'+v.toFixed(2)+'<small>%</small></b>'+dnH(c)+'</div><div class="rc-asof">As of <time datetime="'+d+'">'+fdate(d)+'</time>'+(typeof c==='number'&&isFinite(c)?' · prior '+(v-c).toFixed(2)+'%':'')+'</div><ul class="rc-list"><li><span>Updates</span><b>Weekdays, about 4 PM ET</b></li></ul><a class="rc-src" href="'+url+'" rel="noopener" target="_blank">Source: '+SRC+' Rate Index ↗</a></article>';
-      top.insertAdjacentHTML('beforebegin','<p class="note live-note" style="margin:0 0 14px">Daily rate index, loaded live from '+SRC+' when this page opens. The weekly Freddie Mac averages and Optimal Blue indices below are from our last data update, each with its own date.</p><div class="rgrid" id="mnd-live" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-bottom:20px">'+
+      top.insertAdjacentHTML('beforebegin','<p class="note live-note" style="margin:0 0 14px">Daily rate index, loaded live from '+SRC+' when this page opens. Freddie Mac’s weekly survey and Optimal Blue’s rate-lock indices below each have their own dates.</p><div class="rgrid" id="mnd-live" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-bottom:20px">'+
         card('MND30','30-yr fixed · daily rate index',LIVE.rate30,LIVE.ch30,d30,true)+(fha!=null?card('MNDFHA30','30-yr FHA · daily rate index',fha,LIVE.chF,dF,true):'')+'</div>');
       const sn2=$('.stale-note');if(sn2)sn2.hidden=true;
       const cta=$('.phero a.btn-gold[href^="buy.html?rate="]');if(cta){cta.href='buy.html?rate='+LIVE.rate30.toFixed(2)+'#calc';const t=cta.lastChild;if(t&&t.nodeType===3)t.nodeValue=' Open the calculator at '+LIVE.rate30.toFixed(2)+'%'}
@@ -348,7 +348,7 @@
     let range=5;const on=new Set($$('#keys button[aria-pressed=true]').map(b=>b.dataset.s));
     const tip=document.createElement('div');tip.className='tip';tip.hidden=true;
     const draw=()=>{
-      const end=parse((p30&&p30.date)||'2026-01-01'),start=range?end-range*365.25*DAY:-Infinity;
+      const end=parse(H.MORTGAGE30US?.at(-1)?.[0]||p30?.date||'2026-01-01'),start=range?end-range*365.25*DAY:-Infinity;
       const ser=[...on].filter(s=>H[s]).map(s=>({s,pts:H[s].filter(p=>parse(p[0])>=start).map(p=>[parse(p[0]),p[1]])})).filter(o=>o.pts.length);
       // thin very long daily series for speed
       ser.forEach(o=>{if(o.pts.length>1600){const k=Math.ceil(o.pts.length/1600);o.pts=o.pts.filter((p,i)=>i%k===0||i===o.pts.length-1)}});
@@ -375,12 +375,67 @@
       svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',move);
       svg.addEventListener('pointerleave',()=>{tip.hidden=true;xh.setAttribute('visibility','hidden');pg.innerHTML=''});
     };
-    $$('#rng button').forEach(b=>b.addEventListener('click',()=>{range=+b.dataset.r;$$('#rng button').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()}));
+    $('#rng button').forEach(b=>b.addEventListener('click',()=>{range=+b.dataset.r;$$('#rng button').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()}));
     $$('#keys button').forEach(b=>b.addEventListener('click',()=>{const s=b.dataset.s,p=b.getAttribute('aria-pressed')==='true';b.setAttribute('aria-pressed',!p);p?on.delete(s):on.add(s);draw()}));
-    let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(draw,150)});draw();
+    let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(draw,150)});draw();return draw;
   }
   // rates-history.js is a later deferred script, so wait for it
-  let chartDone=false;const tryChart=()=>{if(chartDone||!window.BSP_RATE_HISTORY)return;chartDone=true;initChart()};
+  let chartDone=false;
+  function refreshWeeklyChart(draw){
+    const H=window.BSP_RATE_HISTORY;
+    if(!draw||!window.fetch)return;
+    const ac=window.AbortController?new AbortController():null;
+    const timer=setTimeout(()=>ac?.abort(),4400);
+    fetch('/api/rates/weekly?history=1',{headers:{Accept:'application/json'},credentials:'same-origin',signal:ac?.signal})
+      .then(r=>r.ok?r.json():null).then(data=>{
+        const validDate=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&
+          Number.isFinite(parse(d))&&new Date(parse(d)).toISOString().slice(0,10)===d&&parse(d)<=today;
+        if(data?.source!=='Freddie Mac Primary Mortgage Market Survey'||!validDate(data.date)||
+          today-parse(data.date)>=11*DAY||!Array.isArray(data.history)||data.history.length>70) return;
+        const rows=data.history.filter(p=>Array.isArray(p)&&p.length===3&&validDate(p[0])&&
+          parse(data.date)-parse(p[0])<=400*DAY&&p[0]<=data.date&&okRate(p[1])&&okRate(p[2]));
+        const last=rows.at(-1);
+        if(!last||last[0]!==data.date||last[1]!==data.rate30||last[2]!==data.rate15||
+          rows.some((row,i)=>i&&row[0]<=rows[i-1][0])||
+          ['MORTGAGE30US','MORTGAGE15US'].some(id=>data.date<(H[id]?.at(-1)?.[0]||'')))return;
+        ['MORTGAGE30US','MORTGAGE15US'].forEach((id,i)=>{
+          const series=new Map(H[id]||[]);
+          rows.forEach(row=>series.set(row[0],row[i+1]));
+          H[id]=[...series.entries()].sort((a,b)=>a[0].localeCompare(b[0]));
+          const card=$('#r-'+id);
+          if(!card||data.date<card.dataset.date)return;
+          card.dataset.date=data.date;card.classList.remove('stale');
+          const v=last[i+1], prev=rows.at(-2);
+          const value=$('.rc-val',card),asOf=$('.rc-asof',card);
+          if(value)value.innerHTML='<b>'+v.toFixed(2)+'<small>%</small></b>'+dnH(prev?v-prev[i+1]:null);
+          if(asOf)asOf.innerHTML='As of <time datetime="'+data.date+'">'+fdate(data.date)+'</time>'+
+            (prev?' · prior '+prev[i+1].toFixed(2)+'% ('+sdate(prev[0])+')':'');
+          const cutoff=parse(data.date)-364*DAY;
+          const year=H[id].filter(p=>parse(p[0])>=cutoff&&p[0]<=data.date);
+          const lo=Math.min(...year.map(p=>p[1])),hi=Math.max(...year.map(p=>p[1]));
+          const range=$('.range',card),list=$('.rc-list',card);
+          if(range){
+            range.setAttribute('aria-label','52-week range '+lo.toFixed(2)+' to '+hi.toFixed(2)+' percent');
+            range.innerHTML='<span>'+lo.toFixed(2)+'%</span><div class="bar"><i style="left:'+
+              (hi===lo?50:Math.round((v-lo)/(hi-lo)*100))+'%"></i></div><span>'+hi.toFixed(2)+'%</span>';
+          }
+          const prior=H[id].filter(p=>parse(p[0])<=cutoff).at(-1);
+          if(list)list.innerHTML='<li><span>52-week range</span><b>'+lo.toFixed(2)+'–'+hi.toFixed(2)+'%</b></li>'+
+            (prior&&cutoff-parse(prior[0])<=7*DAY?'<li><span>A year earlier ('+fdate(prior[0])+')</span><b>'+
+              prior[1].toFixed(2)+'%</b></li>':'');
+          const source=$('.rc-src',card);
+          if(source){source.href='https://www.freddiemac.com/pmms';source.textContent='Source: Freddie Mac, Primary Mortgage Market Survey® ↗'}
+        });
+        const note=$('.stale-note');if(note)note.hidden=true;
+        const chartDate=$('#weekly-chart-date');
+        if(chartDate)chartDate.textContent='Weekly survey through '+fdate(data.date)+'.';
+        draw();
+      }).catch(()=>{/* Keep the dated snapshot if live data is unavailable. */}).finally(()=>clearTimeout(timer));
+  }
+  const tryChart=()=>{
+    if(chartDone||!window.BSP_RATE_HISTORY||!$('#rchart'))return;
+    chartDone=true;refreshWeeklyChart(initChart());
+  };
   if(document.readyState==='complete')tryChart();else{document.addEventListener('DOMContentLoaded',tryChart);addEventListener('load',tryChart)}
 
   /* ---------- Farsi toggle (key sections) ---------- */
